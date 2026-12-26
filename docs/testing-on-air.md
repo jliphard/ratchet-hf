@@ -181,7 +181,7 @@ It connects to the receivers listed in [receivers.md](receivers.md), says which 
 
 Many public receivers do not answer or are full. [Receivers that have worked](receivers.md) lists ones we have recorded from, with what each recording showed.
 
-Expect a low-power station to be heard by few of them, or none. A 10 W radio sends this signal at about 2 W on average, spread over 1.9 kHz, and the slowest packet in a sounding needs the signal about as strong as the noise. Our own first three soundings, at 10 W on 40 m in the early evening, were heard by none of seven receivers from 220 to 4,160 km away. "No sounding heard" from every receiver is a measurement of the path, and worth sending in with the time and band.
+Expect a low-power station to be heard by few of them, or none. A 10 W radio sends this signal at about 3 W on average, spread over 1.9 kHz, and the slowest packet in a sounding needs the signal within about 3 dB of the noise. Our own first three soundings, at 10 W on 40 m in the early evening, were heard by none of seven receivers from 220 to 4,160 km away. "No sounding heard" from every receiver is a measurement of the path, and worth sending in with the time and band.
 
 For a recording that reads well:
 
@@ -277,7 +277,7 @@ Three things decide whether any power comes out:
 - **The computer's volume for the Digirig, not for its speakers.** On a Mac the volume keys and the Sound settings act on whichever output is selected, which is usually the speakers, and show no numbers. `swift tools/mac-audio.swift "USB Audio"` shows the Digirig's own levels in decibels, and `--out -5` sets its output. Ours is right at -5 dB, with the input at +8 dB.
 - **The power setting**, which the radio takes from the computer as well as from its menu: `PC010;` is 1 W and `PC100;` is 10 W, on the TX-500MP as on the TX-500.
 
-With those, the tone (see "Send a tone first") reads about 7 W on its first note and 3 W on its second, and data reads a watt or two, flickering higher. That is right for a 10 W radio: a data transmission's peaks are more than ten times its average, so the average has to sit well below the radio's rating. Set the drive by the tone, not by trying to see a bigger number on data.
+With those, the tone (see "Send a tone first") reads about 7 W on its first note and 3 W on its second, and data should read about 3 W at the slower levels and a watt or two at the fastest, flickering higher (worked out from the tone's readings, not yet read off the meter). That is right for a 10 W radio: even trimmed, a data transmission's peaks are seven times its average, so the average has to sit well below the radio's rating. The preamble at the start of each transmission is the loudest part, at about 5 W for a sixth of a second. Set the drive by the tone, not by trying to see a bigger number on data.
 
 `tools/preflight` does all of this in one command, and starts `rigctld` as well: `uv run --script tools/preflight 7113` checks the sound card, sets the computer's levels, asks the radio how it is set, puts right its mode, frequency, power and DIG gain, and transmits nothing.
 

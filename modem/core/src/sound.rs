@@ -167,6 +167,7 @@ pub fn transmit(my_call: &str) -> (Vec<f32>, Vec<(usize, usize)>) {
                 let code = encode(&frame::build_control(Kind::Id, "", my_call, 0));
                 let order = send_order(CONTROL_INFO + TAIL);
                 let bits: Vec<u8> = (0..payload_bits(HDR_SYMS, 2)).map(|i| code[order[i % order.len()] as usize]).collect();
+                ofdm.trim = frame::CONTROL_TRIM;
                 w.extend(ofdm.modulate(&encode(&frame::control_header_bits(Kind::Id)), &bits, HDR_SYMS, 2));
             }
             Item::Data(slot, part) => {
@@ -175,6 +176,7 @@ pub fn transmit(my_call: &str) -> (Vec<f32>, Vec<(usize, usize)>) {
                 let first = part.first_bit(p.level);
                 let bits: Vec<u8> = (0..payload_bits(nsym, bps)).map(|i| p.code[p.order[(first + i) % p.order.len()] as usize]).collect();
                 ofdm.arrangement = part.arrangement();
+                ofdm.trim = frame::trim(p.level);
                 w.extend(ofdm.modulate(&encode(&header_bits(slot, part)), &bits, nsym, bps));
                 ofdm.arrangement = 0;
             }
@@ -343,7 +345,7 @@ fn read(ofdm: &mut Ofdm, s: &[f32], start: usize, near: Option<f32>, cfo: &mut V
     let soft = ofdm.demodulate(&s[begin..begin + nsym * SYM], nsym, frame::spec(level).bps);
     ofdm.arrangement = 0;
     cfo.push(ofdm.cfo_hz);
-    Read::Data(slot, part, Heard { found: true, snr_db: soft.snr_db, soft: soft.payload })
+    Read::Data(slot, part, Heard { found: true, snr_db: frame::reference_snr(soft.snr_db, level), soft: soft.payload })
 }
 
 /// Whether the packet in `slot` decodes from these of its transmissions added together.

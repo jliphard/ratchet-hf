@@ -19,12 +19,23 @@ All notable changes to Ratchet are recorded here. The project was called Braza u
 - The two notes differ by more than 3 dB at the radio's meter, so the transmit audio path loses that much between 1100 and 1900 Hz. Not yet measured properly.
 - It says where data stands. Properly driven, data from this station would arrive at Mojave near -11 dB, and the modem's slowest mode needs about -6 dB. So at 10 W, at midday, on its best path, this station is about 5 dB short of the modem working at all and 11 dB short of the slowest packet in a sounding. That is the first measurement of how far a low-power station is from being able to use Ratchet, and an argument for a slower mode.
 
+### What gives out first on a weak path, and 4 dB got back
+
+- The tone put this station's data at Mojave near -11 to -14 dB and the modem's floor near -6 dB. Before building a slower mode we measured, in simulation, which part of a link gives out first. It was not the data. On a steady path at -12 dB a header was read 13% of the time and a preamble found 70% of the time, while the acknowledgement's tones still read 99% of the time once found, and eight added-up transmissions of the slowest packet decoded every time if the receiver was told where they began. End to end the link carried 30 to 40 bit/s at -10 dB and nothing at -12 dB. The entry above that calls the result "an argument for a slower mode" was wrong about the remedy.
+- Peaks are now trimmed (protocol 9.1). A symbol's carriers now and then line up into a peak 12 dB above the average, and a 10 W radio has to leave room for it. Each symbol is clipped and what the clipping put outside the carriers is removed, so the bandwidth is unchanged; the peaks come down to about 8.5 dB and the transmission is sent 3.5 dB louder with peaks no higher than before. The slow levels lose about 0.5 dB to the clipping's own noise. QPSK at rates 3/4 and 5/6 gets a gentler trim and 2 dB; 16-QAM, which loses more than it gains, gets none.
+- The preamble and the acknowledgement's tones go out 6 dB louder. Their peaks are 3 dB above their average, so they had 9 dB of room that was not being used, and they are what failed first.
+- In simulation, at -12 dB on a steady path, headers read 95% of the time (13% before), preambles are found every time (70%), and a link carries about 60 bit/s (none). The floor moves from about -10 dB to -14 dB steady, and with fading from about -8 dB to -12 dB. Thresholds for levels 0 to 4 fall by 2.5 to 3 dB.
+- This pays only at a transmitter limited by its peak power, which a radio rated in watts PEP is. Not yet tried on the air.
+- A receiver measures more SNR on a trimmed level because it is louder, and less near 11 dB because the clipping's noise is in the way. The modem corrects for both, and the SNR it logs and reports now means the same at every level: what an untrimmed transmission would show.
+- Stations on 0.5.3 and earlier read the new signal unchanged. Mixed pairs choose levels less well, because the older station does not know the slow levels are louder.
+- On the fourth run of the tone, Mojave read -6.8 dB, western Montana -14.3 dB and Crooked River Ranch in Oregon, at 790 km, heard it for the first time at -20.3 dB.
+
 ### A station made ready by one command
 
 - `tools/preflight` gets a Lab599 TX-500 on a Digirig, on a Mac, ready to transmit: it checks that the sound card is there, sets the computer's levels for it in decibels, asks the radio how it is set and puts right its mode, frequency, power and DIG gain, and starts `rigctld`. It transmits nothing. Each of those was got wrong by hand on the first evening.
 - `tools/mac-audio.swift` reads and sets one sound device's level on a Mac, by name, in decibels. macOS's own controls act on the selected output, which is usually the speakers, and show no numbers.
 - `tools/sound-listen --transmit` starts the transmission itself once the receivers are recording, so one command records, sends and reads.
-- The preflight script's radio commands were tried against a stand-in for the radio, not yet the radio.
+- The preflight script's radio commands were tried against a stand-in for the radio, and have since run on the radio.
 - The protocol gains section 14.8.
 
 ### Corrections

@@ -41,6 +41,7 @@ fn main() {
                     last: false,
                     mode: Mode::Chase,
                 };
+                ofdm.trim = frame::trim(level);
                 let mut x = ofdm.modulate(&encode(&hdr.to_bits()), &bits, NSYM_FULL, bps);
                 x.extend(std::iter::repeat(0.0).take(200)); // the channel filter delays by 63 samples
                 let mut y = vec![0.0; x.len()];

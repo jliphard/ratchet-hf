@@ -68,8 +68,10 @@ Check: with seed 1 the first four outputs are `f9d20113ec80c6d5`, `d16e236e5cdc6
 Every transmission starts with a 160 ms (1280-sample) linear sweep:
 
 ```
-x(t) = 0.1 × √2 × cos(2π (f0 t + (f1 − f0) t² / (2 T))),   T = 0.16 s
+x(t) = 0.2 × √2 × cos(2π (f0 t + (f1 − f0) t² / (2 T))),   T = 0.16 s
 ```
+
+That is 6 dB above the standard level of 0.1 rms that section 5 gives a symbol. A sweep's peak is only 3 dB above its average, so it can be sent that much louder and still peak below a data transmission (section 9.1).
 
 A data transmission sweeps up, from f0 = 600 Hz to f1 = 2400 Hz. An acknowledgement sweeps down, from 2400 Hz to 600 Hz. The first sample after the chirp is the first sample of the first symbol or tone.
 
@@ -139,21 +141,39 @@ Check: for n = 100 the order begins 0, 189, 78, 267, 156, 45, 234, 123.
 
 A level fixes the modulation and the code rate of a packet. Its k information bits are `floor(N × num / den) − 6`, where N is the payload bits of a full 125-symbol frame.
 
-| Level | Modulation | Code rate | Information bits | User bytes | Threshold (dB) |
-|---|---|---|---|---|---|
-| 0 | QPSK | 1/12 | 886 | 100 | −6.0 |
-| 1 | QPSK | 1/6 | 1779 | 212 | −3.5 |
-| 2 | QPSK | 1/3 | 3564 | 435 | 0.0 |
-| 3 | QPSK | 1/2 | 5349 | 658 | 2.0 |
-| 4 | QPSK | 2/3 | 7134 | 881 | 4.0 |
-| 5 | QPSK | 3/4 | 8026 | 993 | 5.0 |
-| 6 | QPSK | 5/6 | 8919 | 1104 | 6.0 |
-| 7 | 16-QAM | 1/2 | 10704 | 1328 | 7.5 |
-| 8 | 16-QAM | 2/3 | 14274 | 1774 | 10.5 |
-| 9 | 16-QAM | 3/4 | 16059 | 1997 | 11.5 |
-| 10 | 16-QAM | 5/6 | 17844 | 2220 | 12.5 |
+| Level | Modulation | Code rate | Information bits | User bytes | Trim | Threshold (dB) |
+|---|---|---|---|---|---|---|
+| 0 | QPSK | 1/12 | 886 | 100 | hard | −9.0 |
+| 1 | QPSK | 1/6 | 1779 | 212 | hard | −6.5 |
+| 2 | QPSK | 1/3 | 3564 | 435 | hard | −3.0 |
+| 3 | QPSK | 1/2 | 5349 | 658 | hard | −0.5 |
+| 4 | QPSK | 2/3 | 7134 | 881 | hard | 1.5 |
+| 5 | QPSK | 3/4 | 8026 | 993 | gentle | 4.0 |
+| 6 | QPSK | 5/6 | 8919 | 1104 | gentle | 4.5 |
+| 7 | 16-QAM | 1/2 | 10704 | 1328 | none | 7.5 |
+| 8 | 16-QAM | 2/3 | 14274 | 1774 | none | 10.5 |
+| 9 | 16-QAM | 3/4 | 16059 | 1997 | none | 11.5 |
+| 10 | 16-QAM | 5/6 | 17844 | 2220 | none | 12.5 |
 
-The threshold is the SNR at which the reference implementation loses 10% of frames on a steady channel. It guides level selection and is not part of the signal.
+The threshold is the SNR at which the reference implementation loses 10% of frames on a steady channel. It guides level selection and is not part of the signal. It is given on one scale for all levels: the SNR in 3 kHz that a transmission at the standard level of 0.1 rms would have on that path. A trimmed level is sent louder than that (section 9.1), which is why its threshold is lower than its modulation and code alone would give.
+
+### 9.1 Trimming the peaks
+
+The 61 carriers of a symbol now and then line up, and an untrimmed transmission peaks 12 to 13.5 dB above its average. A transmitter limited by its peak power has to leave that room, and sends a watt or two on average from a 10 W radio. The reference sender trims the peaks of the transmissions that can stand it and sends them louder by what it gained.
+
+For each symbol, taking the 256 samples after the cyclic prefix: limit every sample to ±(ratio × 0.1); transform; set to zero every bin that is not one of the 61 carriers, pilots and data alike being left as the clipping made them; transform back. Do that `rounds` times, then copy the last 64 samples in front as the prefix. When every symbol is done, scale the whole transmission to an rms of 0.1 × 10^(boost/20).
+
+| Trim | Ratio | Rounds | Boost (dB) | Peak over average, about (dB) | Used for |
+|---|---|---|---|---|---|
+| hard | 1.5 | 8 | 3.5 | 8.5 | QPSK at code rate 2/3 and below; control frames |
+| gentle | 2.2 | 4 | 2.0 | 10 | QPSK at rates 3/4 and 5/6 |
+| none | | | 0 | 12 to 13.5 | 16-QAM |
+
+Short levels follow the same rule by their modulation and rate. The header of a data transmission rides in its symbols and is trimmed with them.
+
+Nothing appears outside the carriers, and no transmission peaks higher than an untrimmed one. The clipping is noise of the sender's own making, about 11 dB below the signal for the hard trim and 19 dB for the gentle one. The slow levels lose about 0.5 dB to it and gain 3.5 dB; 16-QAM would lose more than it gained.
+
+A receiver needs no telling and no change. Trimming is the sender's choice, and a sender may trim otherwise or not at all. A receiver that picks levels from the SNR it measures should allow for it, though: the reference takes the clipping's noise and the boost out of each measurement before comparing it with the thresholds, so that one number describes the path whichever level it was measured on. Close to the clipping's floor that correction is held to 7 dB.
 
 At levels 0 and 1 the 3n coded bits fill less than one frame, so the send order wraps and every bit is sent several times.
 
@@ -229,8 +249,10 @@ Delivery. The receiver keeps a count of bytes delivered. It delivers from a deco
 An acknowledgement is a downward chirp followed by eight tones of 320 samples (40 ms) each. Tone number m, 0 to 15, is at bin 18 + 4m (562.5 + 125 m Hz):
 
 ```
-x[n] = 0.1 × √2 × cos(2π (18 + 4m) n / 256),   n = 0..319
+x[n] = 0.2 × √2 × cos(2π (18 + 4m) n / 256),   n = 0..319
 ```
+
+Like the chirp, the tones are 6 dB above the standard level.
 
 The phase restarts at each tone.
 
@@ -386,7 +408,7 @@ A reader of a recording decodes the first transmission alone (what discarding ge
 
 The tone is a fixed sequence sent one way, like a sounding, on an operator's command and once per command. It exists to be found far below where data can be read.
 
-The sequence is: an Id control frame; the tone; an Id control frame, 0.6 s apart, each keyed and unkeyed like any other transmission. The tone is two notes, a sine wave at 1100 Hz for 5 s and then at 1900 Hz for 5 s, with no break in phase between them. It rises over the first 20 ms and falls over the last 20 ms on a raised-cosine curve. Its peak is 0.32 on the scale where a data transmission's root-mean-square level is 0.1, so its power is 7.1 dB above a data transmission's average, and a transmitter adjusted for data sends it at about the most it can.
+The sequence is: an Id control frame; the tone; an Id control frame, 0.6 s apart, each keyed and unkeyed like any other transmission. The tone is two notes, a sine wave at 1100 Hz for 5 s and then at 1900 Hz for 5 s, with no break in phase between them. It rises over the first 20 ms and falls over the last 20 ms on a raised-cosine curve. Its peak is 0.32 on the scale where a data transmission's root-mean-square level is 0.1, so its power is 7.1 dB above the standard level, 3.6 dB above a trimmed data transmission's average, and a transmitter adjusted for data sends it at about the most it can.
 
 Sent together with a sounding, the tone's sequence comes first and the sounding's starts 2 s after it ends.
 

@@ -166,6 +166,9 @@ pub struct Ofdm {
     /// them, so that bits which sat under a narrow interfering signal the
     /// first time sit elsewhere the next. Everything else uses 0.
     pub arrangement: usize,
+    /// How the next transmission made has its peaks trimmed. A receiver needs
+    /// no telling. `Trim::NONE` until set.
+    pub trim: crate::frame::Trim,
     /// How far, in Hz, the signal about to be read sits above where it was
     /// sent: two radios are never tuned exactly alike. Set from `offset`.
     pub cfo_hz: f32,
@@ -225,6 +228,7 @@ impl Ofdm {
             hdr_mask,
             layouts: HashMap::new(),
             arrangement: 0,
+            trim: crate::frame::Trim::NONE,
             cfo_hz: 0.0,
             fine: false,
             cfo_used: std::cell::Cell::new(0.0),
@@ -311,6 +315,42 @@ impl Ofdm {
             out.extend(x.iter().map(|v| v.re * self.amp));
             debug_assert_eq!(out.len() - start, SYM);
         }
+        self.trimmed(out)
+    }
+
+    /// Applies `self.trim` to a whole transmission.
+    fn trimmed(&self, mut out: Vec<f32>) -> Vec<f32> {
+        let t = self.trim;
+        if t.ratio <= 0.0 {
+            return out;
+        }
+        let limit = t.ratio * TX_RMS;
+        let mut x = vec![C::ZERO; NFFT];
+        for sym in out.chunks_mut(SYM) {
+            let (prefix, body) = sym.split_at_mut(NCP);
+            for _ in 0..t.rounds {
+                for (v, s) in x.iter_mut().zip(body.iter()) {
+                    *v = C::new(s.clamp(-limit, limit), 0.0);
+                }
+                self.fft.forward(&mut x);
+                for (b, v) in x.iter_mut().enumerate() {
+                    let c = b.min(NFFT - b);
+                    if (BIN0..BIN0 + NUSED).contains(&c) {
+                        *v = v.conj();
+                    } else {
+                        *v = C::ZERO;
+                    }
+                }
+                self.fft.forward(&mut x);
+                for (s, v) in body.iter_mut().zip(x.iter()) {
+                    *s = v.re / NFFT as f32;
+                }
+            }
+            prefix.copy_from_slice(&body[NFFT - NCP..]);
+        }
+        let rms = (out.iter().map(|v| v * v).sum::<f32>() / out.len() as f32).sqrt();
+        let gain = TX_RMS * 10f32.powf(t.boost_db / 20.0) / rms;
+        out.iter_mut().for_each(|v| *v *= gain);
         out
     }
 

@@ -27,6 +27,7 @@ fn main() {
                 let code = encode(&info);
                 let bits: Vec<u8> = (0..nb).map(|i| code[order[i % order.len()] as usize]).collect();
                 let hdr = Header { level, pkt: f as u8 & 63, txn: 0, last: false, mode: Mode::Chase };
+                ofdm.trim = frame::trim(level);
                 let mut x = ofdm.modulate(&encode(&hdr.to_bits()), &bits, HDR_SYMS, bps);
                 x.extend(std::iter::repeat(0.0).take(200));
                 let mut y = vec![0.0; x.len()];

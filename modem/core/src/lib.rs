@@ -35,5 +35,16 @@ pub mod tone;
 pub const FS: usize = 8000;
 /// Root-mean-square level of every transmitted waveform, full scale being 1.0.
 pub const TX_RMS: f32 = 0.1;
+/// How far above `TX_RMS` the preamble and the acknowledgement tones are
+/// sent, dB. Their peaks stand only 3 dB above their average, where a data
+/// transmission's stand 12 dB above, so a transmitter limited by its peak
+/// power has this much to spare for them, and they are what a weak link
+/// loses first.
+pub const BURST_BOOST_DB: f32 = 6.0;
+
+/// The amplitude of a steady tone or sweep sent `BURST_BOOST_DB` above `TX_RMS`.
+pub fn burst_amp() -> f32 {
+    TX_RMS * std::f32::consts::SQRT_2 * 10f32.powf(BURST_BOOST_DB / 20.0)
+}
 /// Samples exchanged with the audio interface per call.
 pub const BLOCK: usize = 160;

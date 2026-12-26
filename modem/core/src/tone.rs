@@ -54,6 +54,7 @@ fn id_frame(my_call: &str) -> Vec<f32> {
     let code = encode(&frame::build_control(Kind::Id, "", my_call, 0));
     let order = send_order(CONTROL_INFO + TAIL);
     let bits: Vec<u8> = (0..payload_bits(HDR_SYMS, 2)).map(|i| code[order[i % order.len()] as usize]).collect();
+    ofdm.trim = frame::CONTROL_TRIM;
     w.extend(ofdm.modulate(&encode(&frame::control_header_bits(Kind::Id)), &bits, HDR_SYMS, 2));
     w
 }

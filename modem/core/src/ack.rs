@@ -11,7 +11,6 @@ use crate::fft::Fft;
 use crate::ofdm::{BACKOFF, BIN0, NCP, NFFT, SYM};
 use crate::rng::Rng;
 use crate::sync::{chirp, CHIRP_LEN};
-use crate::TX_RMS;
 use std::sync::OnceLock;
 
 pub const TONES: usize = 16;
@@ -55,9 +54,10 @@ pub fn message(accepted: bool, level: usize) -> u8 {
 
 pub fn modulate(msg: u8) -> Vec<f32> {
     let mut out = chirp(false);
+    let amp = crate::burst_amp();
     for &tone in &codebook()[msg as usize % MESSAGES] {
         let w = 2.0 * std::f32::consts::PI * tone_bin(tone) as f32 / NFFT as f32;
-        out.extend((0..SYM).map(|n| TX_RMS * std::f32::consts::SQRT_2 * (w * n as f32).cos()));
+        out.extend((0..SYM).map(|n| amp * (w * n as f32).cos()));
     }
     out
 }

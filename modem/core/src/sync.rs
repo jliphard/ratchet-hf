@@ -4,7 +4,7 @@
 //! 2400 Hz. Data frames sweep upward and acknowledgements sweep downward, so
 //! a station never mistakes one for the other.
 
-use crate::{FS, TX_RMS};
+use crate::FS;
 
 pub const CHIRP_LEN: usize = 1280;
 pub const F_LO: f32 = 600.0;
@@ -21,8 +21,9 @@ fn phase(n: usize, up: bool) -> f32 {
 
 /// The preamble waveform.
 pub fn chirp(up: bool) -> Vec<f32> {
+    let amp = crate::burst_amp();
     (0..CHIRP_LEN)
-        .map(|n| TX_RMS * std::f32::consts::SQRT_2 * phase(n, up).cos())
+        .map(|n| amp * phase(n, up).cos())
         .collect()
 }
 

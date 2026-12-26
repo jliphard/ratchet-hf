@@ -858,6 +858,7 @@ impl Station {
             .map(|i| code[order[i % order.len()] as usize])
             .collect();
         let mut wave = chirp(true);
+        self.ofdm.trim = frame::CONTROL_TRIM;
         wave.extend(self.ofdm.modulate(
             &encode(&frame::control_header_bits(kind)),
             &bits,
@@ -879,7 +880,7 @@ impl Station {
         let bits = viterbi(&sum, CONTROL_INFO + TAIL);
         let parsed = frame::parse_control(&bits[..CONTROL_INFO], kind);
         if let Some((to, from, _)) = &parsed {
-            self.heard.push((from.clone(), to.clone(), soft.snr_db));
+            self.heard.push((from.clone(), to.clone(), frame::CONTROL_TRIM.reference(soft.snr_db)));
         }
         parsed
     }
@@ -1216,6 +1217,7 @@ impl Station {
                     let mut wave = chirp(true);
                     // A Chase repeat carries the same bits, on other cells.
                     self.ofdm.arrangement = if self.cfg.mode == Mode::Chase { p.txn } else { 0 };
+                    self.ofdm.trim = frame::trim(p.level);
                     wave.extend(
                         self.ofdm
                             .modulate(&encode(&hdr.to_bits()), &bits, nsym, bps),
@@ -1819,7 +1821,8 @@ impl Station {
         let bps = frame::spec(hdr.level).bps;
         let a = (start as i64 + self.late - self.rx_base as i64) as usize;
         self.ofdm.arrangement = if hdr.mode == Mode::Chase { hdr.txn as usize } else { 0 };
-        let soft = self.ofdm.demodulate(&self.rx[a..a + nsym * SYM], nsym, bps);
+        let mut soft = self.ofdm.demodulate(&self.rx[a..a + nsym * SYM], nsym, bps);
+        soft.snr_db = frame::reference_snr(soft.snr_db, hdr.level);
         self.ofdm.arrangement = 0;
         self.last_heard = self.now;
         if self.delivered_pkt == Some(hdr.pkt) {

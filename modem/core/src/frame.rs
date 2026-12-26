@@ -61,8 +61,73 @@ pub const LEVELS: [Level; 11] = [
 ];
 
 /// SNR in dB (in 3 kHz) at which each level loses 10% of its frames on a
-/// steady channel. Measured with `cargo run --release --example calibrate`.
-pub const THRESHOLDS: [f32; 11] = [-6.0, -3.5, 0.0, 2.0, 4.0, 5.0, 6.0, 7.5, 10.5, 11.5, 12.5];
+/// steady channel, on the scale of `reference_snr`: what an untrimmed
+/// transmission at the standard level would show. Measured with `cargo run --release --example calibrate`.
+pub const THRESHOLDS: [f32; 11] = [-9.0, -6.5, -3.0, -0.5, 1.5, 4.0, 4.5, 7.5, 10.5, 11.5, 12.5];
+
+/// How a transmission's peaks are trimmed before it is sent.
+///
+/// The carriers of a symbol now and then line up and make a peak 12 dB above
+/// the average, and a transmitter has to leave room for it. Each symbol is
+/// clipped at `ratio` times the average level and whatever the clipping put
+/// outside the carriers is taken out again, `rounds` times over; nothing new
+/// appears outside the band. The peaks then stand about 8.5 dB above the
+/// average instead of 12, and the whole transmission is sent `boost_db`
+/// louder, with peaks no higher than before. The clipping is a little noise of
+/// the sender's own making: heavily coded levels hardly notice it, lightly
+/// coded ones and 16-QAM do, so they get less of it or none.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Trim {
+    pub ratio: f32,
+    pub rounds: usize,
+    pub boost_db: f32,
+    /// The SNR a receiver measures on a perfect path, dB: the clipping's own
+    /// noise. Measured, with `cargo test --release --test trim -- --nocapture`.
+    pub floor_db: f32,
+}
+
+impl Trim {
+    pub const NONE: Trim = Trim { ratio: 0.0, rounds: 0, boost_db: 0.0, floor_db: f32::INFINITY };
+    pub const HARD: Trim = Trim { ratio: 1.5, rounds: 8, boost_db: 3.5, floor_db: 10.85 };
+    pub const GENTLE: Trim = Trim { ratio: 2.2, rounds: 4, boost_db: 2.0, floor_db: 19.1 };
+    /// Most that taking the clipping's noise out may add to a measurement, dB.
+    /// Close to the floor a few tenths of a dB of error in the measurement
+    /// would otherwise become many dB.
+    const MOST_DB: f32 = 7.0;
+
+    /// The SNR measured on a transmission trimmed this way, as an untrimmed
+    /// transmission at the standard level would have shown it: the clipping's
+    /// noise taken out, then the boost.
+    pub fn reference(self, measured_db: f32) -> f32 {
+        let lin = |db: f32| 10f32.powf(db / 10.0);
+        let left = 1.0 / lin(measured_db) - 1.0 / lin(self.floor_db);
+        let path = if left > 0.0 { -10.0 * left.log10() } else { f32::INFINITY };
+        path.min(measured_db + Self::MOST_DB) - self.boost_db
+    }
+}
+
+/// The trim of a control frame, which is coded as heavily as the slowest level.
+pub const CONTROL_TRIM: Trim = Trim::HARD;
+
+/// The trim of a data transmission at `level`.
+pub fn trim(level: usize) -> Trim {
+    let l = spec(level);
+    if l.bps != 2 {
+        Trim::NONE
+    } else if 3 * l.num <= 2 * l.den {
+        Trim::HARD
+    } else {
+        Trim::GENTLE
+    }
+}
+
+/// The SNR a receiver measured on a transmission at `level`, as it would have
+/// been had the transmission not been trimmed and sent louder. Every SNR the
+/// modem compares with `THRESHOLDS`, logs or reports is on this scale, so that
+/// one number describes the path whatever level it was measured on.
+pub fn reference_snr(measured_db: f32, level: usize) -> f32 {
+    trim(level).reference(measured_db)
+}
 
 /// Transmissions allowed for one packet before it is rebuilt at a lower level.
 pub const MAX_TX: usize = 6;

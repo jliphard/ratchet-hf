@@ -800,11 +800,12 @@ fn tone_read(path: &str) -> std::io::Result<()> {
     let data = t.snr_db - tone::advantage_db();
     println!();
     println!(
-        "Data from the same station would arrive about {:.0} dB weaker, near {:+.0} dB, because a",
+        "Data from the same station would arrive about {:.0} dB weaker, near {:+.0} dB, because an",
         tone::advantage_db(),
         data
     );
-    println!("data transmission's average power is that far below the tone's. A sounding's packets need:");
+    println!("untrimmed data transmission's average power is that far below the tone's. On that scale,");
+    println!("which allows for the slower levels being trimmed and sent louder, a sounding's packets need:");
     for level in sound::LEVELS {
         let need = ratchet_core::frame::THRESHOLDS[level];
         println!(
