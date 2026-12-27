@@ -18,6 +18,13 @@ It does what went wrong by hand, in the order it went wrong:
     volume keys and Sound settings act on the speakers, not on this.
  3. The radio is asked what it is and how it is set, and put right: DIG mode,
     full power, DIG gain 50, and the frequency if you gave one.
+    Its receive filter is then measured. The radio says which of its filters
+    is selected but not how wide that is, so three seconds of band noise are
+    recorded and the edges found where the noise falls away. The modem needs
+    560 to 2,440 Hz. This needs an antenna, or some noise at least; where the
+    edges cannot be told it says so and goes on. The transmit filter cannot
+    be measured without transmitting: see "Send a tone first" in
+    docs/testing-on-air.md.
  4. rigctld is started, keying the radio through the Digirig's control line,
     where ratchet-modem and tools/sound-listen --transmit look for it.
 
@@ -37,14 +44,18 @@ and Swift (xcode-select --install) for the level setting, and Hamlib
 """
 
 import argparse
+import cmath
 import glob
+import math
 import os
 import shlex
 import shutil
 import signal
 import socket
 import subprocess
+import struct
 import sys
+import tempfile
 import time
 
 import serial
@@ -86,14 +97,112 @@ def sound_card_present(modem, name):
     return has(ins) and has(outs)
 
 
-def stop_our_rigctld():
-    """Stops the rigctld an earlier run of this script started, and no other."""
+NEED_LOW_HZ, NEED_HIGH_HZ = 560, 2440   # what the modem's signal occupies
+
+
+def fft(x):
+    """A plain radix-2 transform; the length must be a power of two."""
+    n = len(x)
+    if n == 1:
+        return x
+    even, odd = fft(x[0::2]), fft(x[1::2])
+    out = [0j] * n
+    for k in range(n // 2):
+        t = cmath.exp(-2j * math.pi * k / n) * odd[k]
+        out[k], out[k + n // 2] = even[k] + t, even[k] - t
+    return out
+
+
+def read_wav(path):
+    """Reads what ratchet-modem --record writes: one channel of 32-bit floats."""
+    raw = open(path, "rb").read()
+    if len(raw) < 44 or raw[:4] != b"RIFF" or raw[8:12] != b"WAVE":
+        return 0, []
+    rate = struct.unpack_from("<I", raw, 24)[0]
+    body = raw[44:]
+    n = len(body) // 4
+    return rate, list(struct.unpack_from(f"<{n}f", body))
+
+
+def passband(samples, rate, size=512):
+    """Finds where band noise starts and stops in a recording of a receiver.
+
+    Returns (low_hz, high_hz, step_db), or None if the noise does not stand
+    clear of what lies outside it: no antenna, no noise, or no edge in reach.
+    step_db is how far the noise inside stands above the quiet outside.
+    """
+    samples = samples[rate // 2:]            # the first half second: devices settling
+    if len(samples) < 8 * size:
+        return None
+    window = [0.5 - 0.5 * math.cos(2 * math.pi * i / size) for i in range(size)]
+    power = [0.0] * (size // 2)
+    count = 0
+    for start in range(0, len(samples) - size + 1, size // 2):
+        spectrum = fft([complex(samples[start + i] * window[i]) for i in range(size)])
+        for k in range(size // 2):
+            power[k] += abs(spectrum[k]) ** 2
+        count += 1
+    db = [10 * math.log10(v / count + 1e-20) for v in power]
+    # A median over about 110 Hz: a carrier or a narrow signal does not move it.
+    half = 3
+    smooth = [sorted(db[max(0, k - half):k + half + 1])[len(db[max(0, k - half):k + half + 1]) // 2] for k in range(len(db))]
+    hz = rate / size
+    lo_bin, hi_bin = int(100 / hz), int(3700 / hz)
+    span = sorted(smooth[lo_bin:hi_bin + 1])
+    quiet, loud = span[len(span) // 10], span[len(span) * 9 // 10]
+    if loud - quiet < 10:
+        return None
+    inside = sorted(v for v in span if v >= (quiet + loud) / 2)
+    level = inside[len(inside) // 2]
+    over = [k for k in range(lo_bin, hi_bin + 1) if smooth[k] >= level - 6]
+    # The widest unbroken run is the filter; anything else is a stray signal.
+    best, run = [], []
+    for k in over:
+        run = run + [k] if run and k == run[-1] + 1 else [k]
+        if len(run) > len(best):
+            best = run
+    if len(best) < 4:
+        return None
+    return best[0] * hz, best[-1] * hz, level - quiet
+
+
+def measure_passband(modem, audio, seconds=3.0):
+    """Records the receiver for a few seconds with the modem, which keys nothing
+    unless it is given a way to key, and returns passband()'s answer."""
+    with tempfile.TemporaryDirectory() as d:
+        wav = os.path.join(d, "noise.wav")
+        try:
+            subprocess.run([modem, "--role", "recv", "--audio-in", audio, "--audio-out", audio, "--record", wav,
+                            "--max-seconds", f"{seconds:g}", "--quiet"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=seconds + 20)
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if not os.path.isfile(wav):
+            return None
+        rate, samples = read_wav(wav)
+    return passband(samples, rate) if rate else None
+
+
+def our_rigctld():
+    """The process number of the rigctld an earlier run of this script started,
+    if it is still running; None otherwise."""
     try:
         pid = int(open(PIDFILE).read())
     except (OSError, ValueError):
-        return
+        return None
     try:
         if "rigctld" in subprocess.run(["ps", "-p", str(pid), "-o", "comm="], capture_output=True, text=True).stdout:
+            return pid
+    except OSError:
+        pass
+    return None
+
+
+def stop_our_rigctld():
+    """Stops the rigctld an earlier run of this script started, and no other."""
+    pid = our_rigctld()
+    try:
+        if pid:
             os.kill(pid, signal.SIGTERM)
             time.sleep(0.5)
     except OSError:
@@ -162,6 +271,8 @@ def main():
     ap.add_argument("--port", help="the Digirig's serial port (default: the one /dev/cu.usbserial* there is)")
     ap.add_argument("--power", type=int, default=100, help="the radio's power setting, 10 to 100 (default 100: 10 W)")
     ap.add_argument("--dig-gain", type=int, default=50, help="the radio's DIG gain, 0 to 100 (default 50)")
+    ap.add_argument("--filter", type=int, choices=[1, 2, 3, 4], help="select this receive filter on the radio first; the one in use is left otherwise")
+    ap.add_argument("--no-filter-check", action="store_true", help="do not record band noise to measure the receive filter")
     ap.add_argument("--kick", default=os.environ.get("RATCHET_KICK"), help="a command that brings a missing sound card back (or set RATCHET_KICK)")
     ap.add_argument("--rigctld-port", type=int, default=4532, help="where rigctld is to listen (default 4532)")
     ap.add_argument("--modem", help="the ratchet-modem program")
@@ -211,8 +322,15 @@ def main():
         if not a.check:
             stop_our_rigctld()
         if listening(a.rigctld_port):
-            bad(f"something is already listening on port {a.rigctld_port}, probably a rigctld started by hand, and it holds the"
-                " serial port. Stop it (Ctrl-C in its window) and run this again.")
+            ours = our_rigctld()
+            if ours:
+                # Only --check gets here with ours running: a full run has stopped it.
+                bad(f"the rigctld an earlier preflight started (process {ours}) is still running and holds the serial port, so the"
+                    f" radio cannot be asked anything. --check stops nothing. Stop it with: kill {ours}  or run without --check,"
+                    " which stops it, sets the radio up and starts a new one.")
+            else:
+                bad(f"something is already listening on port {a.rigctld_port}, probably a rigctld started by hand, and it holds the"
+                    " serial port. Stop it (Ctrl-C in its window, or find it with: lsof -i :" + str(a.rigctld_port) + ") and run this again.")
             port = None
     if port:
         try:
@@ -265,6 +383,55 @@ def main():
                     say("   ", f"frequency: {int(now) / 1000:g} kHz, left alone" if now else "frequency: not read")
                 setting("power", "PC;", f"{a.power:03d}", f"PC{a.power:03d};", lambda v: f"{int(v)}% ({int(v) / 10:g} W)")
                 setting("DIG gain", "MA;", f"{a.dig_gain:03d}", f"MA{a.dig_gain:03d};", lambda v: str(int(v)))
+
+                # FL answers with the receive filter, 0 to 3, and the transmit
+                # filter, 0 or 1. An answer of one digit is not read: which of
+                # the two it is, and counted from what, is not known.
+                slots = radio.ask("FL;")
+                two = slots is not None and len(slots) == 2 and slots[0] in "0123" and slots[1] in "01"
+                if two and a.filter and not a.check and int(slots[0]) + 1 != a.filter:
+                    radio.tell(f"FL{a.filter - 1}{slots[1]};")
+                    after = radio.ask("FL;")
+                    if after == f"{a.filter - 1}{slots[1]}":
+                        say("set", f"filters: receive {int(slots[0]) + 1} -> {a.filter}, transmit {int(slots[1]) + 1}")
+                        slots = after
+                    else:
+                        bad(f"filters: asked for receive filter {a.filter}, the radio says {after or 'nothing'}")
+                elif two:
+                    say("   ", f"filters: receive {int(slots[0]) + 1} of 4, transmit {int(slots[1]) + 1} of 2. The radio does not say how wide they are")
+                    if a.filter and a.check and int(slots[0]) + 1 != a.filter:
+                        bad(f"filters: receive filter {a.filter} was wanted")
+                else:
+                    say("   ", "filters: the radio did not say which are selected" + (f" (it answered FL{slots};)" if slots else ""))
+                    if a.filter:
+                        bad(f"filters: receive filter {a.filter} cannot be selected without knowing the transmit filter, which goes in the same command. Select it on the radio")
+                which = f"receive filter {int(slots[0]) + 1}" if two else "the receive filter"
+
+                if a.no_filter_check:
+                    say("-- ", "receive filter width: not measured (--no-filter-check)")
+                elif not present:
+                    say("-- ", "receive filter width: not measured, no sound card")
+                else:
+                    say("...", "recording three seconds of band noise to measure the receive filter")
+                    found = measure_passband(modem, a.audio)
+                    if found is None:
+                        say("-- ", "receive filter width: could not be told. The noise has no clear edges: is an antenna connected? "
+                                   f"It must pass {NEED_LOW_HZ} to {NEED_HIGH_HZ:,} Hz")
+                    else:
+                        low, high, step = found
+                        span = f"{round(low, -1):,.0f} to {round(high, -1):,.0f} Hz"
+                        # The edges are read to about 30 Hz either way.
+                        short = []
+                        if low > NEED_LOW_HZ + 40:
+                            short.append(f"lower the low cut to {NEED_LOW_HZ - 60} Hz or less")
+                        if high < NEED_HIGH_HZ - 40:
+                            short.append(f"raise the high cut to {NEED_HIGH_HZ + 60:,} Hz or more")
+                        if not short:
+                            say("ok ", f"receive filter width: passes {span}; the modem needs {NEED_LOW_HZ} to {NEED_HIGH_HZ:,}")
+                        else:
+                            bad(f"receive filter width: passes {span}, and the modem needs {NEED_LOW_HZ} to {NEED_HIGH_HZ:,} Hz. "
+                                f"With {which} selected, hold the radio's filter key and {' and '.join(short)}. "
+                                "Set the transmit filter as wide. (A strong signal on the frequency can mislead this: --no-filter-check skips it)")
             radio.close()
 
     print("4. Keying")

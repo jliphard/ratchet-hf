@@ -4,6 +4,13 @@ All notable changes to Ratchet are recorded here. The project was called Braza u
 
 ## Unreleased
 
+### Preflight measures the receive filter
+
+- `tools/preflight` now reports which of the TX-500's receive and transmit filters are selected, and measures how wide the receive filter is: it records three seconds of band noise through the modem and finds the edges where the noise falls away. Narrower than the 560 to 2,440 Hz the modem needs is marked NO, with which cut to move. The radio's `FL` command gives the filter's number and not its width, which is why it is measured
+- Where the noise shows no edges, with no antenna or a dummy load, it says the width could not be told and goes on. `--filter N` selects a receive filter first; `--no-filter-check` skips the measurement
+- The transmit filter is not checked: that would need a transmission
+- Tried on the project's TX-500MP on 14.108 MHz, one run each: receive filter 1 measured 380 to 3,170 Hz and passed, receive filter 2 measured 340 to 2,220 Hz and was marked NO. Two runs on one band is a first check, not a calibration
+
 ### Why top-ups did no better than discarding on the air
 
 - The ten soundings of 27 December gave discard and resend 27 packets, incremental redundancy 27 and Chase combining 32, where every simulation had put incremental redundancy level with Chase and well ahead of discarding. The simulator gives the same pattern once its fading is slowed. With the sounding sent through it at that morning's signal levels: on a steady path, of 16 soundings, discard 35 packets, top-ups 47, Chase 48; fading at 1 Hz, 43, 51 and 53; at 0.2 Hz, of 24 soundings, 61, 78 and 79; at 0.1 Hz, 70, 73 and 79.
