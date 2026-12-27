@@ -331,8 +331,10 @@ impl HostPort {
                 _ if st.own_call().is_empty() => (Error::WrongState, "set my_call with Configure first"),
                 None => (Error::BadArgument, CALL_SIGN),
                 Some(to) if st.answers_to(&to) => (Error::BadArgument, "that is this station"),
-                Some(_) if two && !call_as.is_empty() && !normalize_call(&call_as).is_some_and(|c| st.answers_to(&c)) => {
-                    (Error::BadArgument, "call_as is my_call or one of the auxiliary call signs")
+                // From version 2 every call says who is calling.
+                Some(_) if two && call_as.is_empty() => (Error::BadArgument, "Connect must say who is calling, in call_as"),
+                Some(to) if two && normalize_call(&call_as).is_none_or(|c| c == to) => {
+                    (Error::BadArgument, "call_as is a call sign of 3 to 10 characters from A-Z, 0-9, / and -, other than the one called")
                 }
                 Some(_) if two && bandwidth_hz != 0 && bandwidth_hz != BANDWIDTH_HZ => (Error::BadArgument, ONE_BANDWIDTH),
                 Some(_) if tries > 100 => (Error::BadArgument, "tries is at most 100"),

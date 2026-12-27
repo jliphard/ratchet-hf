@@ -4,7 +4,7 @@ Ratchet is an experimental data modem for HF radio. When a frame fails to decode
 
 ![A conventional link discards a failed frame and sends it again; Ratchet keeps it and adds a short top-up](docs/ratchet.svg)
 
-It works in simulation, through a laptop's loudspeaker and microphone, and, since 25 December 2026, through one real transmitter: a 10 W radio sent a test sequence from its antenna, and a second receiver in the same house decoded all of it. The next day a receiver 1,220 km away read the station's call sign from one of its frames, and its test tone was heard at 4,160 km. **No two stations have exchanged data on the air yet, and no data packet has been decoded after crossing the ionosphere.** Those are the next experiments, and they need people with radios.
+It works in simulation, through a laptop's loudspeaker and microphone, and, since 25 December 2026, through one real transmitter: a 10 W radio sent a test sequence from its antenna and a second local receiver decoded all of it. On 27 December its data crossed the ionosphere for the first time: public receivers 1,180 and 1,220 km away decoded packets of up to 881 bytes sent on 14.108 MHz, and some of those decoded only when a failed copy and a later one were put together, which is the idea the project is built on. **No two stations have exchanged data on the air yet.** That is the next experiment, and it needs people with radios.
 
 ![Four transmissions of a test sequence on a waterfall display: blocks of 61 carriers filling 1.9 kHz](docs/on-air.png)
 
@@ -119,7 +119,7 @@ Some of what we learned on the way surprised us:
 - Repeating the same bits on the same carriers wastes the repeat when a narrow signal is interfering. Moving them on each repeat raised throughput there by up to 85%.
 - When part of the band is jammed, the fast lightly protected speeds fail where a slower heavily protected one gets through, and a link that picks its speed from one signal-to-noise figure can't know that.
 
-None of this has met the real ionosphere yet. That's why the tests above matter.
+These figures are from simulation. The first soundings over a real path, ten of them on one morning, agree in kind: adding a failed copy to its repeat delivered 32 of 60 packets where discarding delivered 27. Top-ups did no better than discarding there, which the simulation did not predict. Ten soundings is few, and that's why the tests above matter.
 
 ## Going deeper
 

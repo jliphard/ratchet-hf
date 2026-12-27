@@ -39,14 +39,24 @@ All notable changes to Ratchet are recorded here. The project was called Braza u
 - Five receivers from 1,500 to 2,220 km were added to the list for the night, when 40 m skips over everything within about 500 km. The tone was heard at Lamont in Alberta, 1,950 km, and Lincoln in Nebraska, 2,220 km. Three more soundings went out that evening. Western Montana, whose tone read -3.7 dB at its best, found 8 to 22 preambles of each and no packet: data there was about 5 dB under what the slowest level needs.
 - A picture of the signal on a waterfall display is in the README.
 
+### The first data over the ionosphere
+
+- On 27 December 2026, late in the morning, the station sent the six-packet sounding five times on 14.108 MHz. Lake Chelan, 1,180 km, and western Montana, 1,220 km, decoded data packets from all five. These are the first Ratchet data packets read after crossing the ionosphere. The tone beforehand read +6.6 dB at Montana and predicted which levels would decode and which would not.
+- Of the ten soundings those two receivers heard, level 0 (100 bytes) and level 1 (212 bytes) decoded from their first transmission in nine, level 2 (435 bytes) in six, and level 4 (881 bytes) in none. Level 4 was delivered three times: twice only by adding its repeat to its first copy, once with two top-ups or by its repeat. Levels 7 and 9 never decoded.
+- Over those 60 packets, discard and resend delivered 27 (6,834 bytes), Chase combining 32 (9,678 bytes) and incremental redundancy 27 (6,946 bytes), each as the sounding counts it: one repeat allowed, or two top-ups. Building on a failed copy with a whole repeat delivered 42% more bytes than discarding it. Building on it with top-ups delivered about the same as discarding. That is not what simulation gave, where top-ups led. The likely reason is the fading seen in these recordings, 10 dB and more within seconds: a short top-up sent into a fade adds little, and a full repeat is long enough and late enough to land outside one. Ten soundings on one path on one morning cannot settle it.
+- Lamont in Alberta, 1,950 km, decoded one level 0 packet from its first top-up, having missed the first transmission.
+- The transmitter's offset read +3 Hz at 14 MHz against +1 Hz at 7 MHz, as an oscillator a fixed fraction off should, and rose to +5.6 Hz over twenty minutes of soundings as the radio warmed.
+- The Digirig's sound card left the USB bus once, mid-sounding. The radio stayed keyed, silent, until the modem's 30-second timer released it. The modem should release it at once, and does not yet.
+- That morning's run on 7.113 MHz, earlier in the day than the one before, found the tone at Mojave at -11.8 dB, 10 dB weaker, and decoded nothing.
+
 ### Host interface, version 2
 
 - The host interface follows [Tincan](https://github.com/jliphard/tincan) to its version 2, which answers what the author of Pat asked for when he proposed Tincan to the Mercury modem: bandwidth, more than one call sign, liveness, and a stated rule for a host that stops reading. Everything is a new field or the one new message `Ping`; a version 1 host is served exactly as before, and all 610 checks of the version 1 test still pass against this modem.
 - Bandwidth: `Welcome` lists what the modem can use, `Configure` and `Connect` choose, `Connected` reports. Ratchet has one, lists it as 1900 Hz, and refuses any other.
-- Auxiliary call signs: up to four, set with `Configure`. A station called by one of them answers, identifies and says goodbye as that one for the session, and `Connected.called` says which it was. `Connect.call_as` makes a call as one of them.
+- Auxiliary call signs: up to four, set with `Configure`. A station called by one of them answers, identifies and says goodbye as that one for the session, and `Connected.called` says which it was. On a version 2 connection every call says who is calling, in `Connect.call_as`: the station's own call sign, or any other it may use, such as its own with the `-T` Pat adds for a radio-only session. Calling as a call sign does not make the station answer to it.
 - Liveness: the modem says something to its host at least every 10 seconds, its `Status` again if nothing else. A host may promise the same in `Hello`, and one that then stays silent for three of its intervals is treated as gone: its session is aborted and the station stops listening, so a hung host program cannot leave a transmitter in a session.
 - A host that stops reading was already dropped once 4 MiB waited for it; `Welcome` now says so.
-- `host_test.py` checks all of it from outside, 791 checks in all, and the Go client in the Tincan repository has sent a file each way between two of these modems with pings and heartbeats running.
+- `host_test.py` checks all of it from outside, more than 800 checks in all, and the Go client in the Tincan repository has sent a file each way between two of these modems with pings and heartbeats running.
 
 ### What gives out first on a weak path, and 4 dB got back
 

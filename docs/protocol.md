@@ -308,7 +308,7 @@ Receiver:
 
 Stations that have call signs open and close a session with control frames. A station without one, as on the bench, skips this section: the sender starts with data and the receiver answers whatever it hears.
 
-A call sign is 3 to 10 characters from A to Z, 0 to 9, `/` and `-`.
+A call sign is 3 to 10 characters from A to Z, 0 to 9, `/` and `-`, counting any suffix. Ten is deliberate: an ordinary call sign is at most seven characters, which leaves room for `-T` or an SSID up to `-15`, and a longer field would cost the control frames some of their robustness. A portable prefix and a suffix together, as in `VP2E/W6AAA-T`, do not fit; such a station links under its plain call sign.
 
 ### 14.1 Control frames
 

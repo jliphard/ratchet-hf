@@ -165,7 +165,7 @@ The tone is two notes, five seconds low and five high, between two identificatio
 
 Watch the radio's power meter during the tone. A tone has no peaks to leave room for, so it should drive the radio to well over half its full power. If it reads a third of that, your drive is low and everything else you send is weaker than it need be. That is how we found ours 5 dB low. Watch that it reads the same on both notes, too. If the second reads lower, the radio is losing power as it stays keyed, and the usual reason is a supply that sags: ours read 7 W and then 3 W on its battery pack, and 6 W on both from a supply that held 13.6 V. Everything sent after the first seconds had been going out several dB weak.
 
-Our own 10 W station's tone, at midday on 40 m, was heard by two of eight receivers every time, at 430 and 1,220 km, at -4 and -12 dB in 3 kHz once the drive was right. After dark the nearer one went and the tone reached 2,220 km and, faintly, 4,160 km. Data arrives about 7 dB below the tone on the scale the levels' thresholds use, where the slowest level needs -9 dB. In nineteen real recordings that held no tone, the reader claimed none.
+Our own 10 W station's tone, at midday on 40 m, was heard by two of eight receivers every time, at 430 and 1,220 km, at -4 and -12 dB in 3 kHz once the drive was right. After dark the nearer one went and the tone reached 2,220 km and, faintly, 4,160 km. Late in the morning on 20 m it read -1 to +12 dB at 1,200 km, and the soundings that followed decoded packets there every time. Data arrives about 7 dB below the tone on the scale the levels' thresholds use, where the slowest level needs -9 dB. In nineteen real recordings that held no tone, the reader claimed none.
 
 ### Recording on several receivers at once
 
@@ -270,7 +270,7 @@ The G90 levels audio from the ACC socket by itself, so its ALC meter will not te
 
 ### Lab599 TX-500 and TX-500MP with a Digirig
 
-This is the project's own station, a TX-500MP, and the only entry here that comes from use: on 25 December 2026 it sent soundings on 7.110 MHz that a second receiver in the same house decoded in full. The Digirig must be the one configured for the TX-500. Select DIG mode, which is upper sideband with the speech processing bypassed. Key it through the Digirig's control line, exactly as for the G90:
+The Digirig must be the one configured for the TX-500. Select DIG mode, which is upper sideband with the speech processing bypassed. Key it through the Digirig's control line, exactly as for the G90:
 
 ```
 rigctld -m 1 -p PORT -P RTS -T 127.0.0.1

@@ -302,7 +302,7 @@ def main():
                 lines.append("no sounding heard")
             else:
                 call = re.search(r"^station: (.*)$", out, re.M)
-                found = re.findall(r"^\s+(discard and resend|Chase combining|incremental redundancy)\s+(\d of 4) packets.*?:\s*(\d+) bit/s", out, re.M)
+                found = re.findall(r"^\s+(discard and resend|Chase combining|incremental redundancy)\s+(\d of \d) packets.*?:\s*(\d+) bit/s", out, re.M)
                 rates = {name: f"{packets}, {rate} bit/s" for name, packets, rate in found}
                 lines.append(f"sounding heard, {call.group(1) if call else '?'}")
                 for name in ("discard and resend", "Chase combining", "incremental redundancy"):

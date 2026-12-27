@@ -941,10 +941,11 @@ impl Station {
         self.cfg.calls.as_ref().map(|c| c.my.clone()).unwrap_or_default()
     }
 
-    /// As `call`, under one of the station's auxiliary call signs. Returns
-    /// false if `me` is neither one of them nor the station's own.
+    /// As `call`, under the call sign `me` for the session: the station's
+    /// own, or any other it may use, such as its own with a suffix. It need
+    /// not be one the station answers to.
     pub fn call_as(&mut self, to: &str, tries: u32, me: &str) -> bool {
-        if !self.answers_to(me) || !self.call(to, tries) {
+        if me.is_empty() || me == to || !self.call(to, tries) {
             return false;
         }
         self.acting = (me != self.own_call()).then(|| me.to_string());
@@ -1894,9 +1895,11 @@ impl Station {
             self.note(format!("heard {kind:?} from {from}"));
             return None;
         }
-        // A call to this station by any of its names opens a session under that name.
-        if kind == Kind::Connect && !self.connected && self.listening && !self.calling() && (to == self.own_call() || self.aux.contains(&to)) {
-            self.acting = (to != self.own_call()).then(|| to.clone());
+        // A call to this station by any of its names opens a session under
+        // that name. A name it only called out under is not one of them, and
+        // is dropped here: calling as a call sign is not answering to it.
+        if kind == Kind::Connect && !self.connected && !self.calling() {
+            self.acting = self.aux.contains(&to).then(|| to.clone());
         }
         let my = self.my_call();
         if self.connected && from == self.peer && kind != Kind::Connect {
