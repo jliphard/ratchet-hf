@@ -47,7 +47,7 @@ All notable changes to Ratchet are recorded here. The project was called Braza u
 - Lamont in Alberta, 1,950 km, decoded one level 0 packet from its first top-up, having missed the first transmission.
 - The transmitter's offset read +3 Hz at 14 MHz against +1 Hz at 7 MHz, as an oscillator a fixed fraction off should, and rose to +5.6 Hz over twenty minutes of soundings as the radio warmed.
 - The Digirig's sound card left the USB bus once, mid-sounding. The radio stayed keyed, silent, until the modem's 30-second timer released it. The modem should release it at once, and does not yet.
-- That morning's run on 7.113 MHz, earlier in the day than the one before, found the tone at Mojave at -11.8 dB, 10 dB weaker, and decoded nothing.
+- On 7.113 MHz the same day, the tone at Mojave read -11.8 dB at 10:50 local time, 10 dB weaker than at 13:08 the day before, and was not heard at 11:30, with the transmitter's power and match unchanged. Nothing decoded there. The 14 MHz soundings fell between those two runs.
 
 ### Host interface, version 2
 
