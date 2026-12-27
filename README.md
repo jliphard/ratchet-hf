@@ -6,6 +6,10 @@ Ratchet is an experimental data modem for HF radio. When a frame fails to decode
 
 It works in simulation, through a laptop's loudspeaker and microphone, and, since 25 December 2026, through one real transmitter: a 10 W radio sent a test sequence from its antenna, and a second receiver in the same house decoded all of it. The next day its test tone was heard by receivers 430 and 1,220 km away. **No two stations have exchanged data on the air yet, and no data has been decoded after crossing the ionosphere.** Those are the next experiments, and they need people with radios.
 
+![Four transmissions of a test sequence on a waterfall display: blocks of 61 carriers filling 1.9 kHz](docs/on-air.png)
+
+*What it looks like on the air: four transmissions of a test sequence leaving a 10 W radio on 7.113 MHz, seen by a second receiver a few metres away. Each block is 61 carriers across 1.9 kHz; the newest is at the top. Every packet in this recording decoded.*
+
 ## What's new?
 
 Ratchet combines known, tested ideas from radar, PACTOR and modern mobile phone networks. Each has decades of use behind it in its own field. Radar has swept chirps since the 1950s. PACTOR has kept failed frames to combine with their repeats since the early 1990s. Every LTE and 5G handset asks for a short top-up where older links asked for a repeat.

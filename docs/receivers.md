@@ -13,9 +13,14 @@ These belong to the people who run them and are shared as a courtesy. Connect sh
 | Tempe, Arizona | `http://22738.proxy.kiwisdr.com:8073` | 1,020 km | as asked | 0.00 Hz | |
 | Lake Chelan, Washington | `http://k7abj.proxy.kiwisdr.com:8073` | 1,180 km | as asked | 0.75 Hz low | |
 | Western Montana (W0AY) | `http://22033.proxy.kiwisdr.com:8073` | 1,220 km | as asked | 0.15 Hz high | |
+| Berthoud, Colorado (K0LTO) | `http://w0air.ddns.net:8073` | 1,500 km | 250 to 2,750 Hz | 0.12 Hz low | |
+| Northern Colorado | `http://149.106.103.200:8073` | 1,510 km | 250 to 2,750 Hz | 1.1 Hz low | |
+| Lubbock, Texas | `http://skhicks.proxy.kiwisdr.com:8073` | 1,880 km | 200 to 2,800 Hz | 0.09 Hz low | Records at 20,250 samples a second, which the reader takes as it comes. |
+| Lamont, Alberta (VE6JY) | `http://ciw321.cfars.ca:8173` | 1,950 km | 250 to 2,750 Hz | 0.02 Hz | A second receiver at the site is on port 8174. |
+| Lincoln, Nebraska (K0IDT) | `http://k0idt-kiwi2.ddns.net:8074` | 2,220 km | 250 to 2,750 Hz | 0.07 Hz | |
 | Shrewsbury, Vermont (K1VL) | `http://sdr.k1vl.com:8077` | 4,160 km | as asked | 0.02 Hz | Session time is limited. Several receivers at this site. |
 
-All of these were checked on 2026-12-25 (UTC) with `tools/sound-listen --survey 4999`, which asks for a filter of 300 to 2,700 Hz; "as asked" means the recording showed that filter. They write 16-bit, single-channel WAV files at about 12,000 samples a second (the file says 11,998 or 11,999), which `--sound-read` and `--replay` take as they are. Automatic gain control was on.
+The five from Colorado to Nebraska were added on 2026-12-27 (UTC) for the night, when 40 m skips over everything within about 500 km and favours 1,000 to 3,000 km; their distances are worked out from the town named. The rest were checked on 2026-12-25 (UTC) with `tools/sound-listen --survey 4999`, which asks for a filter of 300 to 2,700 Hz; "as asked" means the recording showed that filter. They write 16-bit, single-channel WAV files at about 12,000 samples a second (the file says 11,998 or 11,999), which `--sound-read` and `--replay` take as they are. Automatic gain control was on.
 
 ## From a browser only
 
@@ -27,6 +32,12 @@ These close the connection on `tools/sound-listen`, most likely because their ow
 | Oakland, California (KN6TYF) | `http://bayarea.proxy.kiwisdr.com:8073` | Not tried by hand. |
 | Northern California (KR6LA) | `http://kr6la.proxy.kiwisdr.com:8073` | Not tried by hand. |
 | Northern Utah, no. 2 | `http://kiwisdr2.sdrutah.org:8074` | Not tried by hand. |
+| Northern Utah, no. 1 | `http://kiwisdr1.sdrutah.org:8073` | Not tried by hand. |
+| College Place, Washington (KB7GF) | `http://22959.proxy.kiwisdr.com:8073` | Not tried by hand. |
+| Eureka, Montana | `http://sdr2.eurekasdr.org:8074` | Not tried by hand. |
+| Rocky Mountain House, Alberta (VE6DDD) | `http://ve6ddd.proxy.kiwisdr.com:8073` | Not tried by hand. |
+| Crowley, Texas (W2DB) | `http://22969.proxy.kiwisdr.com:8073` | Not tried by hand. |
+| Republic, Missouri (N0BQV) | `http://22201.proxy.kiwisdr.com:8073` | Not tried by hand. |
 
 ## What to write down for a new one
 
