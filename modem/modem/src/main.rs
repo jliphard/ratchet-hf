@@ -382,10 +382,7 @@ impl Io {
                 true
             }
             #[cfg(feature = "soundcard")]
-            Io::Card(a) => {
-                a.read(rx);
-                true
-            }
+            Io::Card(a) => a.read(rx),
         }
     }
 
@@ -765,6 +762,9 @@ fn run_sound(a: &Args) -> std::io::Result<()> {
             break;
         }
         now += BLOCK as u64;
+    }
+    if now < end {
+        return Ok(());
     }
     say!(
         "sound: done. A recording of this from any receiver can be read with {}.",

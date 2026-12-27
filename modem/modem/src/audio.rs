@@ -5,9 +5,9 @@ use ratchet_core::resample::{Down, Up};
 use ratchet_core::FS;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 type Queue = Arc<Mutex<VecDeque<f32>>>;
 
@@ -23,7 +23,27 @@ pub struct Audio {
     scratch: Vec<f32>,
     out_rate: f64,
     underruns: Arc<AtomicU64>,
+    /// Set by either stream when its device has gone.
+    lost: Arc<AtomicBool>,
+    started: bool,
     pub description: String,
+}
+
+/// How long the input may deliver nothing before the device is taken to have
+/// gone. A working device delivers every few milliseconds.
+const SILENT: Duration = Duration::from_secs(1);
+/// The same, before the first sample: a device may be slow to start.
+const STARTING: Duration = Duration::from_secs(10);
+
+/// What a stream does with an error: says it, and notes a device that has gone.
+fn on_err(lost: &Arc<AtomicBool>) -> impl FnMut(cpal::Error) + Send + 'static {
+    let lost = lost.clone();
+    move |e| {
+        eprintln!("audio: {e}");
+        if e.kind() == cpal::ErrorKind::DeviceNotAvailable {
+            lost.store(true, Ordering::SeqCst);
+        }
+    }
 }
 
 fn err(e: impl std::fmt::Display) -> String {
@@ -88,15 +108,15 @@ impl Audio {
             .unwrap()
             .extend(std::iter::repeat(0.0).take((0.15 * out_rate) as usize));
 
+        let lost = Arc::new(AtomicBool::new(false));
         let q = heard.clone();
-        let on_err = |e| eprintln!("audio: {e}");
         let in_stream = match in_cfg.sample_format() {
             cpal::SampleFormat::F32 => input.build_input_stream(
                 in_cfg.config(),
                 move |d: &[f32], _: &cpal::InputCallbackInfo| {
                     q.lock().unwrap().extend(d.chunks(in_ch).map(|f| f[0]));
                 },
-                on_err,
+                on_err(&lost),
                 None,
             ),
             cpal::SampleFormat::I16 => input.build_input_stream(
@@ -106,7 +126,7 @@ impl Audio {
                         .unwrap()
                         .extend(d.chunks(in_ch).map(|f| f[0] as f32 / 32768.0));
                 },
-                on_err,
+                on_err(&lost),
                 None,
             ),
             other => return Err(format!("unsupported input sample format {other:?}")),
@@ -127,7 +147,7 @@ impl Audio {
                         frame.iter_mut().for_each(|s| *s = v);
                     }
                 },
-                on_err,
+                on_err(&lost),
                 None,
             ),
             cpal::SampleFormat::I16 => output.build_output_stream(
@@ -144,7 +164,7 @@ impl Audio {
                             .for_each(|s| *s = (v.clamp(-1.0, 1.0) * 32767.0) as i16);
                     }
                 },
-                on_err,
+                on_err(&lost),
                 None,
             ),
             other => return Err(format!("unsupported output sample format {other:?}")),
@@ -172,18 +192,35 @@ impl Audio {
             scratch: Vec::new(),
             out_rate,
             underruns,
+            lost,
+            started: false,
             description,
         })
     }
 
-    /// Waits for the next block of received audio at 8 kHz.
-    pub fn read(&mut self, block: &mut [f32]) {
+    /// Waits for the next block of received audio at 8 kHz. False when a
+    /// device has gone: unplugged, or dropped by the system. The caller must
+    /// stop, which unkeys the transmitter; nothing more can be sent or heard.
+    pub fn read(&mut self, block: &mut [f32]) -> bool {
+        let mut waiting: Option<Instant> = None;
         while self.ready.len() < block.len() {
+            if self.lost.load(Ordering::SeqCst) {
+                eprintln!("audio: a sound device has gone; stopping");
+                return false;
+            }
             let got: Vec<f32> = self.heard.lock().unwrap().drain(..).collect();
             if got.is_empty() {
+                let limit = if self.started { SILENT } else { STARTING };
+                if waiting.get_or_insert_with(Instant::now).elapsed() > limit {
+                    self.lost.store(true, Ordering::SeqCst);
+                    eprintln!("audio: nothing from the input device for {} s; stopping", limit.as_secs());
+                    return false;
+                }
                 std::thread::sleep(Duration::from_millis(2));
                 continue;
             }
+            waiting = None;
+            self.started = true;
             self.scratch.clear();
             self.down.push(&got, &mut self.scratch);
             self.ready.extend(self.scratch.iter());
@@ -191,6 +228,7 @@ impl Audio {
         for v in block.iter_mut() {
             *v = self.ready.pop_front().unwrap();
         }
+        true
     }
 
     /// Queues a block of audio at 8 kHz for playing.
