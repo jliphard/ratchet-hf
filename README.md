@@ -126,7 +126,7 @@ These figures are from simulation. The first soundings over a real path, ten of 
 - [The technical report](docs/report.md): why HF is a hard channel, the timing argument behind the gain, and every table.
 - [The protocol](docs/protocol.md): exactly what Ratchet transmits, so that anyone can build a compatible modem or check ours.
 - [Running the modem](modem/README.md): simulations, the room test, every option. Every figure here can be reproduced on a laptop with the commands there, and the outputs are in [`modem/results`](modem/results).
-- [Connecting a program](docs/host-interface.md): one socket, typed messages, for anyone writing a mail client or a chat program on top. The protocol and a Go client are in [Tincan](https://github.com/jliphard/tincan).
+- [Connecting a program](docs/host-interface.md): one socket, typed messages, for anyone writing a mail client or a chat program on top. The protocol and a Go client are in [Tincan](https://github.com/jliphard/tincan). The Winlink client [Pat](https://github.com/la5nta/pat) has a Ratchet transport built on it, merged into Pat's development branch on 27 December 2026 and not yet in a Pat release. It has been tested between simulated modems only.
 - [Open questions](ROADMAP.md): what we'd like to find out next, and where help is welcome.
 - [The changelog](CHANGELOG.md): what changed and what we got wrong, in order.
 

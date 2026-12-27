@@ -2,6 +2,16 @@
 
 All notable changes to Ratchet are recorded here. The project was called Braza up to release 0.3.0, and entries from that time keep the names then in use. Versions below 1.0 make no promise of compatibility: the protocol and the interfaces will change.
 
+## Unreleased
+
+### Why top-ups did no better than discarding on the air
+
+- The ten soundings of 27 December gave discard and resend 27 packets, incremental redundancy 27 and Chase combining 32, where every simulation had put incremental redundancy level with Chase and well ahead of discarding. The simulator gives the same pattern once its fading is slowed. With the sounding sent through it at that morning's signal levels: on a steady path, of 16 soundings, discard 35 packets, top-ups 47, Chase 48; fading at 1 Hz, 43, 51 and 53; at 0.2 Hz, of 24 soundings, 61, 78 and 79; at 0.1 Hz, 70, 73 and 79.
+- The reason is when things are sent. A top-up follows the failed packet by two seconds, and on a path whose fades outlast a transmission it lands in the same fade. A sounding's repeat follows by about ten seconds, when the path has often come back, and discarding gains from that delay as much as Chase does.
+- The simulations behind the published comparisons faded faster than this path did. Their figures stand for the paths they model. How top-ups compare with whole repeats depends on how fast the path fades, and the one real path measured so far was slow.
+- To be considered, and simulated before anything is built: on a slowly fading path, wait before sending a top-up, or send something else first. A station already sees how the signal moves from one transmission to the next.
+- These are 16 to 24 simulated soundings a row and 10 real ones. A difference of a few packets is within what chance gives.
+
 ## 0.6.0 (2026-12-27)
 
 ### A tone, to find out whether a path exists
