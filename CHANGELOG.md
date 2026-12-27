@@ -12,6 +12,10 @@ All notable changes to Ratchet are recorded here. The project was called Braza u
 - To be considered, and simulated before anything is built: on a slowly fading path, wait before sending a top-up, or send something else first. A station already sees how the signal moves from one transmission to the next.
 - These are 16 to 24 simulated soundings a row and 10 real ones. A difference of a few packets is within what chance gives.
 
+### Pat
+
+- Pat's Ratchet transport, built on Tincan's Go client, was merged into Pat's development branch on 27 December 2026 ([la5nta/pat#594](https://github.com/la5nta/pat/pull/594)). It is not in a Pat release yet, and has carried messages between simulated modems only.
+
 ## 0.6.0 (2026-12-27)
 
 ### A tone, to find out whether a path exists

@@ -2,7 +2,7 @@
 
 The interface a host program uses to run the modem now has a name and a home of its own: **[Tincan](https://github.com/jliphard/tincan)**. Its [specification](https://github.com/jliphard/tincan/blob/main/SPEC.md) is the one to read and to comment on, and the same repository has a Go client. This page keeps what is particular to Ratchet: how to start the modem as a Tincan modem, the Python example, and how it is tested.
 
-**Status: version 1, built and tested against a simulated radio; still open to change.** The modem serves the interface with `--host-port`. It has been run by host programs through the simulated ionosphere only, never through a sound card. One of those host programs is the Winlink client [Pat](https://github.com/la5nta/pat), on a working branch that uses Tincan's Go client, delivering messages between two stations.
+**Status: version 2, built and tested against a simulated radio; still open to change.** The modem serves the interface with `--host-port`. It has been run by host programs through the simulated ionosphere only, never through a sound card. One of those host programs is the Winlink client [Pat](https://github.com/la5nta/pat), whose Ratchet transport uses Tincan's Go client and delivers messages between two stations. It was merged into Pat's development branch on 27 December 2026 ([la5nta/pat#594](https://github.com/la5nta/pat/pull/594)) and is not yet in a Pat release.
 
 The idea is not ours. Martin Hebnes Pedersen (LA5NTA), who wrote Pat, [asked](https://github.com/la5nta/pat/pull/589) for a host interface that carries protobuf messages over a single connection, with Meshtastic's as the example, so that the races between a command socket and a data socket go away. Tincan is an attempt at what he described.
 
