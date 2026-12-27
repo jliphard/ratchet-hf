@@ -2,7 +2,7 @@
 
 All notable changes to Ratchet are recorded here. The project was called Braza up to release 0.3.0, and entries from that time keep the names then in use. Versions below 1.0 make no promise of compatibility: the protocol and the interfaces will change.
 
-## Unreleased
+## 0.6.0 (2026-12-27)
 
 ### A tone, to find out whether a path exists
 
@@ -32,6 +32,12 @@ All notable changes to Ratchet are recorded here. The project was called Braza u
 - Measured before building: knowing the other station's frequency offset, which a station in a session already does, is worth as much as being told exactly where a transmission starts. So nothing was needed there.
 - In simulation a steady path at -14 dB carries about 38 bit/s where it carried 18, and at -16 dB about 7 bit/s where it carried none. With fading, -12 dB carries about 34 bit/s (22) and -14 dB about 10 (1). The floor is about 2 dB lower, on top of the 4 dB from trimming peaks.
 - Left for later: lowering the preamble's detection threshold, which needs a long count of false alarms first.
+
+### Through the real transmitter, and after dark
+
+- A HackRF beside the transmitter recorded two soundings in the new form and a tone, with the radio at full power on its new supply. Both soundings gave the call sign and all six packets from their first transmission. The tone's carrier was 59 dB down, its other sideband 61 to 66 dB, and its harmonics at the recording's floor. The data signal's skirts were what the modem makes, about -20 dB within 300 Hz of the band's edge, and nothing was added by the radio. Sidebands 60, 120 and 240 Hz from the tone, 45 dB down, are mains hum from the supply or the recording's own wiring; which is not known.
+- Five receivers from 1,500 to 2,220 km were added to the list for the night, when 40 m skips over everything within about 500 km. The tone was heard at Lamont in Alberta, 1,950 km, and Lincoln in Nebraska, 2,220 km. Three more soundings went out that evening. Western Montana, whose tone read -3.7 dB at its best, found 8 to 22 preambles of each and no packet: data there was about 5 dB under what the slowest level needs.
+- A picture of the signal on a waterfall display is in the README.
 
 ### Host interface, version 2
 

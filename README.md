@@ -4,7 +4,7 @@ Ratchet is an experimental data modem for HF radio. When a frame fails to decode
 
 ![A conventional link discards a failed frame and sends it again; Ratchet keeps it and adds a short top-up](docs/ratchet.svg)
 
-It works in simulation, through a laptop's loudspeaker and microphone, and, since 25 December 2026, through one real transmitter: a 10 W radio sent a test sequence from its antenna, and a second receiver in the same house decoded all of it. The next day its test tone was heard by receivers 430 and 1,220 km away. **No two stations have exchanged data on the air yet, and no data has been decoded after crossing the ionosphere.** Those are the next experiments, and they need people with radios.
+It works in simulation, through a laptop's loudspeaker and microphone, and, since 25 December 2026, through one real transmitter: a 10 W radio sent a test sequence from its antenna, and a second receiver in the same house decoded all of it. The next day a receiver 1,220 km away read the station's call sign from one of its frames, and its test tone was heard at 4,160 km. **No two stations have exchanged data on the air yet, and no data packet has been decoded after crossing the ionosphere.** Those are the next experiments, and they need people with radios.
 
 ![Four transmissions of a test sequence on a waterfall display: blocks of 61 carriers filling 1.9 kHz](docs/on-air.png)
 
@@ -42,7 +42,7 @@ Not sure where to meet? These are places US stations can try, all with the radio
 | Band | Dial frequency | Good for |
 |---|---|---|
 | 80 m | 3.581 MHz | evenings and nights, up to about 500 km |
-| 40 m | 7.110 MHz | evenings, about 500 to 2,500 km; daytime, a few hundred km |
+| 40 m | 7.113 MHz | evenings, about 500 to 2,500 km; daytime, a few hundred km |
 | 20 m | 14.113 MHz | daytime, about 800 to 4,000 km; stations closer than that usually can't hear each other |
 | 10 m | 28.110 MHz | two stations in the same town, any time |
 

@@ -159,23 +159,31 @@ A sounding is 104 seconds, and a low-power station's is heard by few receivers. 
 ./ratchet-modem --tone-read recording.wav
 ```
 
-The tone is two notes, five seconds low and five high, between two identifications. All of the transmitter's power is in one frequency at a time, where a data transmission spreads a fifth of it over 1.9 kHz, so a receiver finds the tone some 30 dB below where it could read data. `--tone-read` says whether it was heard, how strong, how far off frequency your transmitter and that receiver are from each other, how fast the path was fading, and which of a sounding's four packets could be read at that strength. If no receiver hears the tone, a sounding will not get through either: change band, or wait an hour.
+The tone is two notes, five seconds low and five high, between two identifications. All of the transmitter's power is in one frequency at a time, where a data transmission spreads a fifth of it over 1.9 kHz, so a receiver finds the tone some 30 dB below where it could read data. `--tone-read` says whether it was heard, how strong, how far off frequency your transmitter and that receiver are from each other, how fast the path was fading, and which of a sounding's six packets could be read at that strength. If no receiver hears the tone, a sounding will not get through either: change band, or wait an hour.
 
 `--tone --sound` sends both, tone first, in two minutes, and one recording can be given to `--tone-read` and `--sound-read` together.
 
-Watch the radio's power meter during the tone. A tone has no peaks to leave room for, so it should drive the radio to nearly its full power. If it reads a third of that, your drive is low and everything else you send is weaker than it need be. That is how we found ours 5 dB low.
+Watch the radio's power meter during the tone. A tone has no peaks to leave room for, so it should drive the radio to well over half its full power. If it reads a third of that, your drive is low and everything else you send is weaker than it need be. That is how we found ours 5 dB low. Watch that it reads the same on both notes, too. If the second reads lower, the radio is losing power as it stays keyed, and the usual reason is a supply that sags: ours read 7 W and then 3 W on its battery pack, and 6 W on both from a supply that held 13.6 V. Everything sent after the first seconds had been going out several dB weak.
 
-Our own 10 W station's tone, at midday on 40 m, was heard by two of eight receivers every time, at 430 and 1,220 km, at -4 and -12 dB in 3 kHz once the drive was right. Data would have arrived 7 dB below that: short of the slowest mode by about 5 dB on the better path. In nineteen real recordings that held no tone, the reader claimed none.
+Our own 10 W station's tone, at midday on 40 m, was heard by two of eight receivers every time, at 430 and 1,220 km, at -4 and -12 dB in 3 kHz once the drive was right. After dark the nearer one went and the tone reached 2,220 km and, faintly, 4,160 km. Data arrives about 7 dB below the tone on the scale the levels' thresholds use, where the slowest level needs -9 dB. In nineteen real recordings that held no tone, the reader claimed none.
 
 ### Recording on several receivers at once
 
 `tools/sound-listen` does the recording for you, on several receivers at once. It needs Python and the KiwiSDR project's recording program (`git clone https://github.com/jks-prv/kiwiclient` next to this repository) and numpy. The easy way is [uv](https://docs.astral.sh/uv/), which fetches numpy by itself. Give the script your dial frequency in kHz:
 
 ```
-uv run --script tools/sound-listen 7110
+uv run --script tools/sound-listen 7113
 ```
 
-Without uv, install numpy into your Python and run `tools/sound-listen 7110`. Add `--tone` to record and read the tone in place of a sounding, or `--both` for the two together.
+Without uv, install numpy into your Python and run `tools/sound-listen 7113`. Add `--tone` to record and read the tone in place of a sounding, or `--both` for the two together.
+
+It can send as well, so that one command does everything at the right moments:
+
+```
+uv run --script tools/sound-listen 7113 --both --transmit --user YOURCALL
+```
+
+That connects to the receivers, asks you to listen on the frequency and press Return if it is clear, starts the modem to transmit through your sound interface and `rigctld` (`--audio` and `--rigctld` say which; `--rigctld none` keys by a VOX tone), waits, and reads every recording. With a Lab599 TX-500 on a Digirig, adding `--preflight` sets the radio and the computer up first (see that radio's entry below).
 
 It connects to the receivers listed in [receivers.md](receivers.md), says which are recording, tells you when to transmit, and afterwards prints for each one whether your sounding was heard and what each way of repeating would have delivered. One transmission then gives you several paths. Adding `--survey`, with 4999 or 9999 as the frequency, records WWV instead and reports each receiver's tuning error and filter, which is how to check a new receiver before relying on it.
 
@@ -277,11 +285,11 @@ Three things decide whether any power comes out:
 - **The computer's volume for the Digirig, not for its speakers.** On a Mac the volume keys and the Sound settings act on whichever output is selected, which is usually the speakers, and show no numbers. `swift tools/mac-audio.swift "USB Audio"` shows the Digirig's own levels in decibels, and `--out -5` sets its output. Ours is right at -5 dB, with the input at +8 dB.
 - **The power setting**, which the radio takes from the computer as well as from its menu: `PC010;` is 1 W and `PC100;` is 10 W, on the TX-500MP as on the TX-500.
 
-With those, the tone (see "Send a tone first") reads about 7 W on its first note and 3 W on its second, and data should read about 3 W at the slower levels and a watt or two at the fastest, flickering higher (worked out from the tone's readings, not yet read off the meter). That is right for a 10 W radio: even trimmed, a data transmission's peaks are seven times its average, so the average has to sit well below the radio's rating. The preamble at the start of each transmission is the loudest part, at about 5 W for a sixth of a second. Set the drive by the tone, not by trying to see a bigger number on data.
+With those, and a supply that holds its voltage, the tone (see "Send a tone first") reads about 6 W on both notes, and data reads 3 to 5 W at the slower levels, flickering higher. On the radio's battery pack the second note read 3 W: the pack sagged under load, and a supply plugged into the pack's socket only charges it. Power the radio itself. That is right for a 10 W radio: even trimmed, a data transmission's peaks are seven times its average, so the average has to sit well below the radio's rating. The preamble at the start of each transmission is the loudest part, at about 5 W for a sixth of a second. Set the drive by the tone, not by trying to see a bigger number on data.
 
 `tools/preflight` does all of this in one command, and starts `rigctld` as well: `uv run --script tools/preflight 7113` checks the sound card, sets the computer's levels, asks the radio how it is set, puts right its mode, frequency, power and DIG gain, and transmits nothing.
 
-Do not go by the ALC indication on this radio. It is protection against a bad antenna match, cutting power when the SWR reaches 3, and says nothing about how hard the audio is driving the transmitter. The radio's DIG level meter shows the drive. The proof that the drive is clean is a decode: our second receiver read the fastest packet of a sounding at about 30 dB with the settings above.
+Do not go by the ALC indication on this radio. It is protection against a bad antenna match, cutting power when the SWR reaches 3, and says nothing about how hard the audio is driving the transmitter. The radio's DIG level meter shows the drive. The proof that the drive is clean is a decode: our second receiver read the fastest packet of a sounding with the settings above. A wider recording beside the transmitter showed the carrier and the unwanted sideband about 60 dB below a tone and its harmonics lower still, and the data signal's skirts no higher than the modem makes them.
 
 The radio's settings can be read and set from a terminal with Hamlib, while `rigctld` is stopped:
 
