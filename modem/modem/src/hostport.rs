@@ -17,6 +17,7 @@ use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// Largest `Data` payload accepted from the host, in bytes.
 pub const MAX_PAYLOAD: usize = 2048;
@@ -27,6 +28,13 @@ pub const KEY_LEAD_MS: u32 = 50;
 const KEY_LEAD_MAX_MS: u32 = 1000;
 /// A host this far behind in reading is taken to have stopped.
 const UNREAD_LIMIT: usize = 4 << 20;
+/// The one bandwidth this modem has, as it names it: 61 carriers 31.25 Hz apart.
+pub const BANDWIDTH_HZ: u32 = 1900;
+/// The host is told something at least this often, from version 2.
+pub const HEARTBEAT_S: u32 = 10;
+/// Auxiliary call signs a host may set.
+pub const AUX_CALLS: usize = 4;
+const KEEPALIVE_MAX_S: u32 = 300;
 
 enum In {
     Opened(TcpStream),
@@ -40,6 +48,12 @@ struct Conn {
     stream: TcpStream,
     unread: Arc<AtomicUsize>,
     greeted: bool,
+    /// The interface version settled by Hello and Welcome.
+    version: u32,
+    /// What the host promised: something at least this often.
+    keepalive: Option<Duration>,
+    heard: Instant,
+    said: Instant,
 }
 
 pub struct HostPort {
@@ -128,15 +142,21 @@ impl HostPort {
         })
     }
 
-    fn say(&self, m: FromModem) {
-        if let Some(c) = &self.conn {
+    fn say(&mut self, m: FromModem) {
+        if let Some(c) = &mut self.conn {
             let bytes = host::framed(&m.encode());
             c.unread.fetch_add(bytes.len(), Ordering::SeqCst);
+            c.said = Instant::now();
             let _ = c.out.send(bytes);
         }
     }
 
-    fn result(&self, id: u32, error: Error, detail: &str) {
+    /// The interface version of the connection; 0 with no host greeted.
+    fn version(&self) -> u32 {
+        self.conn.as_ref().filter(|c| c.greeted).map_or(0, |c| c.version)
+    }
+
+    fn result(&mut self, id: u32, error: Error, detail: &str) {
         self.say(FromModem::Result { id, error, detail: detail.into() });
     }
 
@@ -182,16 +202,26 @@ impl HostPort {
                         // Only now may another host connect.
                         busy.store(false, Ordering::SeqCst);
                     });
-                    self.conn = Some(Conn { out, stream, unread, greeted: false });
+                    let now = Instant::now();
+                    self.conn = Some(Conn { out, stream, unread, greeted: false, version: 0, keepalive: None, heard: now, said: now });
                     self.note("a host connected");
                 }
-                Ok(In::Message(bytes)) => self.message(st, &bytes),
+                Ok(In::Message(bytes)) => {
+                    if let Some(c) = &mut self.conn {
+                        c.heard = Instant::now();
+                    }
+                    self.message(st, &bytes)
+                }
                 Ok(In::Closed(why)) => self.drop_host(st, why),
                 Err(TryRecvError::Empty) | Err(TryRecvError::Disconnected) => break,
             }
         }
         if self.conn.as_ref().is_some_and(|c| c.unread.load(Ordering::SeqCst) > UNREAD_LIMIT) {
             self.drop_host(st, "the host stopped reading");
+        }
+        // A host that promised to keep talking and has not, three times over.
+        if self.conn.as_ref().is_some_and(|c| c.keepalive.is_some_and(|k| c.heard.elapsed() > 3 * k)) {
+            self.drop_host(st, "the host went silent");
         }
     }
 
@@ -202,24 +232,38 @@ impl HostPort {
         };
         if !greeted {
             // Rule 6: the first message is Hello, or the connection is closed.
-            let Cmd::Hello { version, client } = cmd else {
+            let Cmd::Hello { version, client, keepalive_s } = cmd else {
                 return self.drop_host(st, "the host's first message was not Hello");
             };
             if version == 0 {
                 self.result(id, Error::BadArgument, "Hello must state a version, 1 or more");
                 return self.drop_host(st, "the host stated no version");
             }
+            let version = version.min(host::VERSION);
+            // What version 2 added is said only on a version 2 connection.
+            let two = version >= 2;
+            if two && keepalive_s > KEEPALIVE_MAX_S {
+                self.result(id, Error::BadArgument, "keepalive_s is at most 300");
+                return self.drop_host(st, "the host promised a keepalive out of range");
+            }
             self.note(&format!("hello from {client:?}, version {version}"));
             self.say(FromModem::Welcome {
-                version: version.min(host::VERSION),
+                version,
                 modem: self.name.clone(),
                 max_payload: MAX_PAYLOAD as u32,
                 queue_limit: QUEUE_LIMIT as u32,
+                bandwidths_hz: if two { vec![BANDWIDTH_HZ] } else { Vec::new() },
+                heartbeat_s: if two { HEARTBEAT_S } else { 0 },
+                aux_calls: if two { AUX_CALLS as u32 } else { 0 },
+                host_buffer: if two { UNREAD_LIMIT as u32 } else { 0 },
             });
             self.result(id, Error::Ok, "");
             if let Some(c) = &mut self.conn {
                 c.greeted = true;
+                c.version = version;
+                c.keepalive = (two && keepalive_s > 0).then(|| Duration::from_secs(keepalive_s as u64));
             }
+            st.set_aux_calls(&[]);
             st.set_key_lead(KEY_LEAD_MS.max(self.min_key_lead_ms) as u64 * FS as u64 / 1000);
             st.set_link_timeout(120);
             // A host arriving finds an idle station, and is told so.
@@ -231,14 +275,29 @@ impl HostPort {
         }
         let state = st.state();
         let idle = state == link::State::Idle;
+        let two = self.version() >= 2;
+        const ONE_BANDWIDTH: &str = "this modem has one bandwidth, 1900 Hz";
+        const CALL_SIGN: &str = "a call sign is 3 to 10 characters from A-Z, 0-9, / and -";
         let (error, detail): (Error, &str) = match cmd {
             Cmd::Hello { .. } => (Error::WrongState, "Hello was already said"),
-            Cmd::Configure { my_call, key_lead_ms, link_timeout_s } => {
+            Cmd::Configure { my_call, key_lead_ms, link_timeout_s, bandwidth_hz, aux_calls } => {
                 let call = if my_call.is_empty() { Some(String::new()) } else { normalize_call(&my_call) };
+                // On a version 1 connection what version 2 added is passed
+                // over, as a version 1 modem would pass it over.
+                let bandwidth_hz = if two { bandwidth_hz } else { 0 };
+                let aux: Option<Option<Vec<String>>> =
+                    aux_calls.filter(|_| two).map(|calls| calls.iter().map(|c| normalize_call(c)).collect());
+                let own = call.clone().filter(|c| !c.is_empty()).unwrap_or_else(|| st.own_call());
                 if !idle {
                     (Error::WrongState, "settings can be changed only when idle")
-                } else if call.is_none() {
-                    (Error::BadArgument, "a call sign is 3 to 10 characters from A-Z, 0-9, / and -")
+                } else if call.is_none() || aux == Some(None) {
+                    (Error::BadArgument, CALL_SIGN)
+                } else if bandwidth_hz != 0 && bandwidth_hz != BANDWIDTH_HZ {
+                    (Error::BadArgument, ONE_BANDWIDTH)
+                } else if aux.as_ref().is_some_and(|a| a.as_ref().is_some_and(|a| a.len() > AUX_CALLS)) {
+                    (Error::BadArgument, "at most 4 auxiliary call signs")
+                } else if aux.as_ref().is_some_and(|a| a.as_ref().is_some_and(|a| a.contains(&own))) {
+                    (Error::BadArgument, "an auxiliary call sign is one other than my_call")
                 } else if key_lead_ms > KEY_LEAD_MAX_MS {
                     (Error::BadArgument, "key_lead_ms is at most 1000")
                 } else if link_timeout_s != 0 && !(10..=3600).contains(&link_timeout_s) {
@@ -253,25 +312,33 @@ impl HostPort {
                     if link_timeout_s != 0 {
                         st.set_link_timeout(link_timeout_s);
                     }
+                    if let Some(Some(aux)) = aux {
+                        st.set_aux_calls(&aux);
+                    }
                     (Error::Ok, "")
                 }
             }
             Cmd::Listen { enabled } => {
-                if enabled && st.my_call().is_empty() {
+                if enabled && st.own_call().is_empty() {
                     (Error::WrongState, "set my_call with Configure first")
                 } else {
                     st.set_listening(enabled);
                     (Error::Ok, "")
                 }
             }
-            Cmd::Connect { to, tries } => match normalize_call(&to) {
+            Cmd::Connect { to, tries, bandwidth_hz, call_as } => match normalize_call(&to) {
                 _ if !idle => (Error::WrongState, "a session is open or being set up"),
-                _ if st.my_call().is_empty() => (Error::WrongState, "set my_call with Configure first"),
-                None => (Error::BadArgument, "a call sign is 3 to 10 characters from A-Z, 0-9, / and -"),
-                Some(to) if to == st.my_call() => (Error::BadArgument, "that is this station"),
+                _ if st.own_call().is_empty() => (Error::WrongState, "set my_call with Configure first"),
+                None => (Error::BadArgument, CALL_SIGN),
+                Some(to) if st.answers_to(&to) => (Error::BadArgument, "that is this station"),
+                Some(_) if two && !call_as.is_empty() && !normalize_call(&call_as).is_some_and(|c| st.answers_to(&c)) => {
+                    (Error::BadArgument, "call_as is my_call or one of the auxiliary call signs")
+                }
+                Some(_) if two && bandwidth_hz != 0 && bandwidth_hz != BANDWIDTH_HZ => (Error::BadArgument, ONE_BANDWIDTH),
                 Some(_) if tries > 100 => (Error::BadArgument, "tries is at most 100"),
                 Some(to) => {
-                    st.call(&to, tries);
+                    let me = normalize_call(&call_as).filter(|_| two).unwrap_or_else(|| st.own_call());
+                    st.call_as(&to, tries, &me);
                     (Error::Ok, "")
                 }
             },
@@ -310,7 +377,8 @@ impl HostPort {
                     (Error::WrongState, "no session is open")
                 }
             }
-            Cmd::Unknown => (Error::Unsupported, "this modem does not know that request"),
+            Cmd::Ping if two => (Error::Ok, ""),
+            Cmd::Ping | Cmd::Unknown => (Error::Unsupported, "this modem does not know that request"),
         };
         // Rule 1: the answer goes out before anything the request causes.
         self.result(id, error, detail);
@@ -377,7 +445,13 @@ impl HostPort {
                     self.in_session = true;
                     self.progress = (0, 0);
                     self.history.clear();
-                    self.say(FromModem::Connected { peer, incoming: st.incoming() });
+                    let two = self.version() >= 2;
+                    self.say(FromModem::Connected {
+                        peer,
+                        incoming: st.incoming(),
+                        bandwidth_hz: if two { BANDWIDTH_HZ } else { 0 },
+                        called: if two { st.my_call() } else { String::new() },
+                    });
                 }
                 Event::Disconnected(..) if self.stale => {
                     // The end of a session this host never saw begin: it is
@@ -414,6 +488,12 @@ impl HostPort {
             }
         }
         self.report_status(st);
+        // The promise in Welcome: something at least every HEARTBEAT_S.
+        if self.version() >= 2 && self.conn.as_ref().is_some_and(|c| c.said.elapsed() >= Duration::from_secs(HEARTBEAT_S as u64)) {
+            if let Some((state, peer, listening)) = self.status.clone() {
+                self.say(FromModem::Status { state, peer, listening });
+            }
+        }
         let t = st.seconds();
         if self.in_session && self.history.back().map_or(true, |h| t - h.0 >= 1.0) {
             self.history.push_back((t, st.progress().1, st.stats.received));

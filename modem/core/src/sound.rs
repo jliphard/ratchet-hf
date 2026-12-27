@@ -7,7 +7,7 @@
 //! after extra code bits, or after a repeat, and so what each way of
 //! repeating would have delivered over that path at that moment.
 //!
-//! The sequence is an identification, four packets, and an identification
+//! The sequence is an identification, six packets, and an identification
 //! again. Each packet goes out as four transmissions, exactly as a session
 //! would send them:
 //!
@@ -28,9 +28,16 @@ use crate::rng::Rng;
 use crate::sync::{chirp, Detector, CHIRP_LEN, DETECT};
 use crate::FS;
 
-/// The speed levels sounded, slowest first. Their thresholds on a steady
-/// channel are 0, 4, 7.5 and 11.5 dB.
-pub const LEVELS: [usize; 4] = [2, 4, 7, 9];
+/// The speed levels sounded, slowest first, in the order they are sent. The
+/// two slowest were added after the first soundings over the ionosphere, where
+/// headers were read and no packet at level 2 could be: a weak path has to be
+/// able to show a decode.
+pub const LEVELS: [usize; 6] = [0, 1, 2, 4, 7, 9];
+/// The number each packet carries in its header. Levels 2, 4, 7 and 9 keep
+/// the numbers they had when they were the only four, so a reader from before
+/// reads those four from a sounding of today and passes over the others, and
+/// today's reader reads a recording from before.
+const NUMBERS: [u32; 6] = [4, 5, 0, 1, 2, 3];
 /// Silence between transmissions, in samples: room to unkey and key again.
 pub const GAP: usize = 6 * FS / 10;
 /// What the header's two mode bits say in a sounding transmission.
@@ -86,7 +93,7 @@ pub fn payload(level: usize) -> Vec<u8> {
 /// The 24 header bits of a sounding transmission: level, the packet's place
 /// in the sequence, which of its transmissions this is, and the sounding mark.
 fn header_bits(slot: usize, part: Part) -> Vec<u8> {
-    let v: u32 = ((LEVELS[slot] as u32) << 12) | ((slot as u32) << 6) | ((part as u32) << 3) | MODE_BITS;
+    let v: u32 = ((LEVELS[slot] as u32) << 12) | (NUMBERS[slot] << 6) | ((part as u32) << 3) | MODE_BITS;
     let mut bits: Vec<u8> = (0..16).map(|i| ((v >> (15 - i)) & 1) as u8).collect();
     let c = crc8_bits(&bits);
     bits.extend((0..8).map(|i| (c >> (7 - i)) & 1));
@@ -100,9 +107,9 @@ fn parse_header(bits: &[u8]) -> Option<(usize, Part)> {
         return None;
     }
     let v = bits[..16].iter().fold(0u32, |a, &b| (a << 1) | b as u32);
-    let (level, slot, part) = ((v >> 12) as usize, ((v >> 6) & 63) as usize, ((v >> 3) & 7) as usize);
-    (v & 3 == MODE_BITS && v & 4 == 0 && slot < LEVELS.len() && LEVELS[slot] == level && part < PARTS.len())
-        .then(|| (slot, PARTS[part]))
+    let (level, number, part) = ((v >> 12) as usize, (v >> 6) & 63, ((v >> 3) & 7) as usize);
+    let slot = LEVELS.iter().position(|l| *l == level)?;
+    (v & 3 == MODE_BITS && v & 4 == 0 && NUMBERS[slot] == number && part < PARTS.len()).then(|| (slot, PARTS[part]))
 }
 
 /// One transmission of the sequence.
@@ -148,7 +155,7 @@ impl Packet {
         let level = LEVELS[slot];
         Packet {
             level,
-            code: encode(&frame::build_info(&payload(level), 0, level, slot as u8)),
+            code: encode(&frame::build_info(&payload(level), 0, level, NUMBERS[slot] as u8)),
             order: send_order(frame::info_bits(level) + TAIL),
         }
     }
@@ -195,6 +202,9 @@ pub struct Heard {
     pub found: bool,
     /// Signal-to-noise ratio the receiver measured, dB in 3 kHz.
     pub snr_db: f32,
+    /// It was not found by its own preamble and header, but looked for where
+    /// the schedule put it, and its header agreed with the one expected there.
+    pub placed: bool,
     soft: Vec<f32>,
 }
 
@@ -216,7 +226,7 @@ pub struct Slot {
     pub ir2: bool,
 }
 
-/// What a way of repeating would have delivered over the four packets.
+/// What a way of repeating would have delivered over the packets sounded.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Tally {
     pub packets: usize,
@@ -246,6 +256,12 @@ pub struct Report {
     pub offset_hz: Option<f32>,
     /// How far the recording was moved to read it, Hz; zero if it was not.
     pub moved_hz: f32,
+    /// Packets the tallies count: all of them, or the four of a sounding from
+    /// before the two slowest were added.
+    pub sounded: usize,
+    /// Preambles that fell where the schedule has one, once the sequence was
+    /// placed in the recording; zero if it could not be placed.
+    pub on_schedule: usize,
     pub slots: Vec<Slot>,
     pub discard: Tally,
     pub chase: Tally,
@@ -345,7 +361,155 @@ fn read(ofdm: &mut Ofdm, s: &[f32], start: usize, near: Option<f32>, cfo: &mut V
     let soft = ofdm.demodulate(&s[begin..begin + nsym * SYM], nsym, frame::spec(level).bps);
     ofdm.arrangement = 0;
     cfo.push(ofdm.cfo_hz);
-    Read::Data(slot, part, Heard { found: true, snr_db: frame::reference_snr(soft.snr_db, level), soft: soft.payload })
+    Read::Data(slot, part, Heard { found: true, snr_db: frame::reference_snr(soft.snr_db, level), placed: false, soft: soft.payload })
+}
+
+/// Preambles of the sequence that must be found before it is placed.
+const PLACE_MIN: usize = 5;
+/// How far, in samples, a preamble may be from where the schedule has it.
+const PLACE_REACH: usize = 80;
+/// How well a header must agree with the one expected, of 1.
+const AGREE: f32 = 0.35;
+
+/// How well a header's soft bits agree with the header expected, -1 to 1.
+/// Asking whether these are the 24 bits expected takes far less signal than
+/// asking which 24 bits they are.
+fn agreement(soft: &[f32], slot: usize, part: Part) -> f32 {
+    let want = encode(&header_bits(slot, part));
+    let (mut dot, mut all) = (0f32, 0f32);
+    for (v, b) in soft.iter().zip(&want) {
+        dot += if *b == 0 { *v } else { -*v };
+        all += v.abs();
+    }
+    if all > 0.0 {
+        dot / all
+    } else {
+        0.0
+    }
+}
+
+/// Where the sequence sits in the recording, from the preambles found: where
+/// its first sample is, and how much faster the recording's clock runs than
+/// the sender's. A sounding is sent to a fixed schedule, so a handful of
+/// preambles in the right pattern place all the rest.
+fn place(found: &[usize]) -> Option<(f64, f64, usize)> {
+    let items = sequence();
+    let near = |start: i64, t: usize| -> Option<usize> {
+        let want = start + t as i64;
+        found.iter().copied().find(|&d| (d as i64 - want).unsigned_abs() as usize <= PLACE_REACH)
+    };
+    let mut best: Option<(usize, i64)> = None;
+    for &d in found {
+        for &(_, t, _) in &items {
+            let start = d as i64 - t as i64;
+            let n = items.iter().filter(|&&(_, t, _)| near(start, t).is_some()).count();
+            if best.is_none_or(|(m, _)| n > m) {
+                best = Some((n, start));
+            }
+        }
+    }
+    let (n, start) = best.filter(|&(n, _)| n >= PLACE_MIN)?;
+    // A line through the matches: the two clocks need not agree.
+    let pts: Vec<(f64, f64)> = items.iter().filter_map(|&(_, t, _)| near(start, t).map(|d| (t as f64, d as f64))).collect();
+    let (mt, md) = (pts.iter().map(|p| p.0).sum::<f64>() / n as f64, pts.iter().map(|p| p.1).sum::<f64>() / n as f64);
+    let var: f64 = pts.iter().map(|p| (p.0 - mt).powi(2)).sum();
+    let slope = if var > 0.0 { pts.iter().map(|p| (p.0 - mt) * (p.1 - md)).sum::<f64>() / var } else { 1.0 };
+    let slope = slope.clamp(1.0 - 3e-4, 1.0 + 3e-4);
+    Some((md - slope * mt, slope, n))
+}
+
+/// Looks for every transmission not yet found where the schedule puts it.
+/// A station in a session is in the same position: it knows when the next
+/// transmission is due and what its header should say.
+fn by_schedule(ofdm: &mut Ofdm, s: &[f32], found: &[usize], mut cfo: Option<f32>, report: &mut Report) {
+    let Some((first, slope, n)) = place(found) else {
+        return;
+    };
+    report.on_schedule = n;
+    let det = Detector::new(true);
+    let head = HDR_SYMS * SYM;
+    // Where a transmission's preamble starts: the one found there, or else
+    // the best fit of a preamble within reach of where it should be.
+    let preamble = |t: usize| -> Option<usize> {
+        let want = (first + slope * t as f64).round() as i64;
+        if let Some(d) = found.iter().copied().find(|&d| (d as i64 - want).unsigned_abs() as usize <= PLACE_REACH) {
+            return Some(d);
+        }
+        let (lo, hi) = (want - PLACE_REACH as i64, want + PLACE_REACH as i64);
+        if lo < 0 || hi as usize + CHIRP_LEN > s.len() {
+            return None;
+        }
+        (lo as usize..=hi as usize).map(|p| (p, det.rho(&s[p..p + CHIRP_LEN]))).max_by(|a, b| a.1.total_cmp(&b.1)).map(|(p, _)| p)
+    };
+    // Twice if the offset was not known: the first time finds it.
+    for _ in 0..2 {
+        let mut seen = Vec::new();
+        for (item, t, _) in sequence() {
+            let Some(pos) = preamble(t) else { continue };
+            let start = pos + CHIRP_LEN;
+            let (slot, part) = match item {
+                Item::Data(slot, part) => (slot, part),
+                Item::Id => {
+                    if report.calls.is_empty() {
+                        if let Read::Id(call) = read(ofdm, s, start, cfo, &mut seen) {
+                            report.calls.push(call);
+                        }
+                    }
+                    continue;
+                }
+            };
+            if report.slots[slot].parts[part as usize].found {
+                continue;
+            }
+            let level = LEVELS[slot];
+            let nsym = part.nsym(level);
+            if start < OFFSET_LEAD || start + nsym * SYM + OFFSET_LEAD > s.len() {
+                continue;
+            }
+            // Two ways to line it up: measured on this transmission alone,
+            // or taken from the preamble and the offset already known.
+            let (hz, late) = ofdm.offset(&s[start - OFFSET_LEAD..start + head + OFFSET_LEAD], cfo);
+            let mut tries = vec![(hz, (start as i64 + late) as usize)];
+            if let Some(known) = cfo {
+                tries.push((known, start));
+            }
+            let mut best: Option<(f32, f32, usize)> = None;
+            for (hz, begin) in tries {
+                if begin + nsym * SYM > s.len() {
+                    continue;
+                }
+                ofdm.cfo_hz = hz;
+                ofdm.fine = true;
+                let agree = agreement(&ofdm.header(&s[begin..begin + head]), slot, part);
+                if best.is_none_or(|(a, _, _)| agree > a) {
+                    best = Some((agree, hz, begin));
+                }
+            }
+            let Some((_, hz, begin)) = best.filter(|&(a, _, _)| a >= AGREE) else { continue };
+            ofdm.cfo_hz = hz;
+            ofdm.fine = true;
+            ofdm.arrangement = part.arrangement();
+            let soft = ofdm.demodulate(&s[begin..begin + nsym * SYM], nsym, frame::spec(level).bps);
+            ofdm.arrangement = 0;
+            seen.push(ofdm.cfo_hz);
+            report.slots[slot].parts[part as usize] =
+                Heard { found: true, snr_db: frame::reference_snr(soft.snr_db, level), placed: true, soft: soft.payload };
+        }
+        if cfo.is_some() || seen.is_empty() {
+            break;
+        }
+        // Start over with the offset these agree on.
+        seen.sort_by(|a, b| a.total_cmp(b));
+        cfo = Some(seen[seen.len() / 2]);
+        report.offset_hz = cfo;
+        for slot in &mut report.slots {
+            for part in &mut slot.parts {
+                if part.placed {
+                    *part = Heard::default();
+                }
+            }
+        }
+    }
 }
 
 /// Whether the packet in `slot` decodes from these of its transmissions added together.
@@ -369,7 +533,7 @@ fn decodes(slot: usize, parts: &[(Part, &Heard)]) -> bool {
         return false;
     }
     let bits = viterbi(&sum, k + TAIL);
-    matches!(frame::parse_info(&bits[..k], level, slot as u8), Some((0, data)) if data == payload(level))
+    matches!(frame::parse_info(&bits[..k], level, NUMBERS[slot] as u8), Some((0, data)) if data == payload(level))
 }
 
 /// How far a recording may be moved before it is read, Hz, in the order tried.
@@ -458,6 +622,11 @@ pub fn analyse(s: &[f32]) -> Report {
 }
 
 fn analyse_as_is(s: &[f32]) -> Report {
+    analyse_with(s, true)
+}
+
+/// `schedule`: whether to look for what was not found where the schedule puts it.
+fn analyse_with(s: &[f32], schedule: bool) -> Report {
     let mut ofdm = Ofdm::new();
     let found = preambles(s);
     // Once through with nothing known about the offset, as a station hearing
@@ -491,7 +660,20 @@ fn analyse_as_is(s: &[f32]) -> Report {
         }
     }
 
+    if schedule {
+        by_schedule(&mut ofdm, s, &found, near, &mut report);
+    }
+
+    // A sounding from before levels 0 and 1 were added has none of their
+    // transmissions and some of the others. One of today's over a path too
+    // weak for level 2 would show the reverse.
+    let heard = |slot: &Slot| slot.parts.iter().any(|p| p.found);
+    let older = report.slots.iter().filter(|s| s.level < 2).all(|s| !heard(s)) && report.slots.iter().any(heard);
+    report.sounded = if older { LEVELS.iter().filter(|l| **l >= 2).count() } else { LEVELS.len() };
     for (i, slot) in report.slots.iter_mut().enumerate() {
+        if older && slot.level < 2 {
+            continue;
+        }
         let p = slot.parts.clone();
         let (f, t1, t2, a) = (&p[0], &p[1], &p[2], &p[3]);
         slot.first = decodes(i, &[(Part::First, f)]);
@@ -520,6 +702,55 @@ fn analyse_as_is(s: &[f32]) -> Report {
 mod tests {
     use super::*;
 
+    /// The sequence through a steady path at `snr`, with a second of noise either side.
+    fn weak(snr: f32, seed: u64) -> Vec<f32> {
+        let (wave, _) = transmit("W6AAA");
+        let mut x = vec![0f32; 8000];
+        x.extend(&wave);
+        x.extend(vec![0f32; 8000]);
+        let mut y = vec![0f32; x.len()];
+        crate::channel::Watterson::new(snr, 0.0, 1.0, 50 + seed, 90 + seed).process(&x, &mut y);
+        y
+    }
+
+    #[test]
+    fn the_schedule_finds_what_preamble_and_header_could_not() {
+        let got = |r: &Report| (r.slots.iter().map(|s| s.parts.iter().filter(|p| p.found).count()).sum::<usize>(), r.slots[0].ir2 || r.slots[0].chase);
+        let (mut plain, mut placed) = ((0, 0), (0, 0));
+        for seed in 0..3 {
+            let y = weak(-13.0, seed);
+            let (a, b) = (got(&analyse_with(&y, false)), got(&analyse_with(&y, true)));
+            assert!(b.0 >= a.0 && b.1 >= a.1, "the schedule must not lose anything: {a:?} {b:?}");
+            plain = (plain.0 + a.0, plain.1 + a.1 as usize);
+            placed = (placed.0 + b.0, placed.1 + b.1 as usize);
+        }
+        // Of 72 transmissions and 3 slowest packets.
+        assert!(placed.0 >= plain.0 + 15, "headers: {plain:?} {placed:?}");
+        assert!(placed.1 == 3 && plain.1 < 3, "slowest packet: {plain:?} {placed:?}");
+    }
+
+    #[test]
+    fn the_schedule_allows_for_a_recorder_whose_clock_runs_off() {
+        // One sample in 8000 dropped: 125 parts in a million, a poor sound card.
+        let y: Vec<f32> = weak(-11.0, 1).into_iter().enumerate().filter(|(i, _)| i % 8000 != 7999).map(|(_, v)| v).collect();
+        let r = analyse(&y);
+        assert!(r.on_schedule >= 20, "{} on the schedule", r.on_schedule);
+        assert!(r.slots[0].ir2 || r.slots[0].chase);
+    }
+
+    #[test]
+    fn nothing_is_placed_without_enough_preambles() {
+        // Four preambles of the sequence are not enough to say where the rest are.
+        let (wave, _) = transmit("W6AAA");
+        let cut = sequence()[4].1;
+        let mut s = vec![0f32; 4000];
+        s.extend(&wave[..cut]);
+        s.extend(vec![0f32; 200_000]);
+        let r = analyse(&s);
+        assert_eq!(r.on_schedule, 0);
+        assert!(r.slots.iter().all(|s| s.parts.iter().all(|p| !p.placed)));
+    }
+
     #[test]
     fn headers_come_back_and_ordinary_receivers_refuse_them() {
         for slot in 0..LEVELS.len() {
@@ -529,15 +760,21 @@ mod tests {
                 assert_eq!(frame::parse_frame(&bits), None, "a station in a session must not take this for a packet");
             }
         }
+        // The four packets there were at first keep their numbers.
+        for (level, number) in [(2u32, 0u32), (4, 1), (7, 2), (9, 3)] {
+            let slot = LEVELS.iter().position(|l| *l == level as usize).unwrap();
+            let v = header_bits(slot, Part::First)[..16].iter().fold(0u32, |a, &b| (a << 1) | b as u32);
+            assert_eq!((v >> 12, (v >> 6) & 63), (level, number));
+        }
         // And an ordinary header is not taken for a sounding one.
         let h = frame::Header { level: 4, pkt: 1, txn: 0, last: false, mode: Mode::Ir };
         assert_eq!(parse_header(&h.to_bits()), None);
     }
 
     #[test]
-    fn the_sequence_takes_about_seventy_seconds() {
+    fn the_sequence_takes_about_a_hundred_seconds() {
         let secs = length() as f32 / FS as f32;
-        assert!((65.0..75.0).contains(&secs), "{secs} s");
+        assert!((100.0..108.0).contains(&secs), "{secs} s");
         let longest = sequence().iter().map(|&(_, _, len)| len).max().unwrap();
         assert!(longest < 6 * FS, "no transmission holds the key for long");
     }

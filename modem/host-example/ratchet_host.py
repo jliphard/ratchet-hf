@@ -60,14 +60,14 @@ class Modem:
     the modem sent it.
     """
 
-    def __init__(self, port=7300, host="127.0.0.1", client="ratchet_host.py", on_event=None):
+    def __init__(self, port=7300, host="127.0.0.1", client="ratchet_host.py", on_event=None, version=1, keepalive_s=0):
         self.sock = socket.create_connection((host, port))
         self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         self.buf = b""
         self.next_id = 1
         self.on_event = on_event or (lambda kind, m: None)
         self.welcome = None
-        self.request(hello=pb.Hello(version=1, client=client))
+        self.request(hello=pb.Hello(version=version, client=client, keepalive_s=keepalive_s))
 
     def send(self, **what):
         """Sends one request and returns its id."""

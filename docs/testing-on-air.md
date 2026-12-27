@@ -130,7 +130,7 @@ You can also record the receiver's audio as a WAV file and decode it afterwards:
 ./ratchet-modem --role recv --mycall TEST2 --replay recording.wav
 ```
 
-Turn off any audio compression the receiver offers, and widen its filter to pass 500 to 2,500 Hz at least. This tests calls only, which are short and sent at the slowest speed. It does not test data, which needs a second station answering. Nobody has decoded a call from a real remote receiver yet; in simulation of what such a receiver does to the audio, every call came through.
+Turn off any audio compression the receiver offers, and widen its filter to pass 500 to 2,500 Hz at least. This tests calls only, which are short and sent at the slowest speed. It does not test data, which needs a second station answering. A receiver in western Montana, 1,220 km from the transmitter, decoded an identification on 26 December 2026; in simulation of what such a receiver does to the audio, every call came through.
 
 ## Sound the path alone
 
@@ -140,19 +140,19 @@ A sounding is a test of a path that needs no second station. Your station sends 
 ./ratchet-modem --sound --mycall W6AAA --audio-in "USB Audio" --audio-out "USB Audio" --rigctld 127.0.0.1:4532
 ```
 
-It identifies, sends four packets at four speeds, and identifies again. Each packet goes out as a session would send it, followed by the extra code bits and the repeat a session would send if it failed. The whole thing takes 70 seconds in eighteen short transmissions, and nothing answers. Start the receiver recording first, stop it afterwards, and read the file:
+It identifies, sends six packets at six speeds, slowest first, and identifies again. Each packet goes out as a session would send it, followed by the extra code bits and the repeat a session would send if it failed. The whole thing takes 104 seconds in twenty-six short transmissions, and nothing answers. Start the receiver recording first, stop it afterwards, and read the file:
 
 ```
 ./ratchet-modem --sound-read recording.wav
 ```
 
-The answer is a table: how strong each transmission arrived, which packets decoded at once, which needed the extra bits or the repeat, and what discarding, Chase combining and incremental redundancy would each have delivered over that path in those 70 seconds. One recording of a fading path is one sample, so run it several times, and at different hours.
+The answer is a table: how strong each transmission arrived, which packets decoded at once, which needed the extra bits or the repeat, and what discarding, Chase combining and incremental redundancy would each have delivered over that path in those 104 seconds. A figure marked `*` is a transmission the reader did not find by itself but looked for where the schedule put it, once enough of the others had shown where the sequence sat. One recording of a fading path is one sample, so run it several times, and at different hours.
 
-On the bench, into a dummy load or with a second receiver near your antenna, the signal is strong and all four packets should decode from their first transmission. Ours did, at about 30 dB, recorded by a HackRF running SDR++ in upper sideband with its filter widened to 3 kHz. If the faster ones do not, the transmit level is too high or something in the chain is distorting: this is a stricter check than counting calls, because the fastest packet uses the modulation least tolerant of distortion.
+On the bench, into a dummy load or with a second receiver near your antenna, the signal is strong and all six packets should decode from their first transmission. Ours did, at about 30 dB, recorded by a HackRF running SDR++ in upper sideband with its filter widened to 3 kHz. If the faster ones do not, the transmit level is too high or something in the chain is distorting: this is a stricter check than counting calls, because the fastest packet uses the modulation least tolerant of distortion.
 
 ### Send a tone first
 
-A sounding is 70 seconds, and a low-power station's is heard by few receivers. Fifteen seconds tell you beforehand which, if any:
+A sounding is 104 seconds, and a low-power station's is heard by few receivers. Fifteen seconds tell you beforehand which, if any:
 
 ```
 ./ratchet-modem --tone --mycall W6AAA --audio-in "USB Audio" --audio-out "USB Audio" --rigctld 127.0.0.1:4532
@@ -161,7 +161,7 @@ A sounding is 70 seconds, and a low-power station's is heard by few receivers. F
 
 The tone is two notes, five seconds low and five high, between two identifications. All of the transmitter's power is in one frequency at a time, where a data transmission spreads a fifth of it over 1.9 kHz, so a receiver finds the tone some 30 dB below where it could read data. `--tone-read` says whether it was heard, how strong, how far off frequency your transmitter and that receiver are from each other, how fast the path was fading, and which of a sounding's four packets could be read at that strength. If no receiver hears the tone, a sounding will not get through either: change band, or wait an hour.
 
-`--tone --sound` sends both, tone first, in 86 seconds, and one recording can be given to `--tone-read` and `--sound-read` together.
+`--tone --sound` sends both, tone first, in two minutes, and one recording can be given to `--tone-read` and `--sound-read` together.
 
 Watch the radio's power meter during the tone. A tone has no peaks to leave room for, so it should drive the radio to nearly its full power. If it reads a third of that, your drive is low and everything else you send is weaker than it need be. That is how we found ours 5 dB low.
 

@@ -38,15 +38,17 @@ def check(ok, what):
 class Host:
     """A host that keeps everything it is told and checks the rules as it goes."""
 
-    def __init__(self, name, port):
+    def __init__(self, name, port, version=1, keepalive_s=0):
         self.name, self.port = name, port
+        self.heartbeats = 0    # Status said again with nothing changed: version 2 only
         self.log = []          # (kind, message), in order
         self.in_session = False
         self.keyed = False
         self.received = b""
         self.progress = (0, 0)
         self.status = None
-        self.modem = Modem(port, client="host_test", on_event=self.event)
+        self.version = version
+        self.modem = Modem(port, client="host_test", on_event=self.event, version=version, keepalive_s=keepalive_s)
 
     def event(self, kind, m):
         self.log.append((kind, m))
@@ -74,7 +76,10 @@ class Host:
             self.keyed = m.on
         elif kind == "status":
             now = (m.state, m.peer, m.listening)
-            check(now != self.status, "Status repeated without change")
+            if now == self.status and self.version >= 2:
+                self.heartbeats += 1
+            else:
+                check(now != self.status, "Status repeated without change")
             check((m.peer == "") == (m.state == S.IDLE), "Status.peer is set exactly when not idle")
             self.status = now
         elif kind == "link":
@@ -360,6 +365,95 @@ def run():
     # The call sign is the station's, and stays.
     b2.ask(listen=pb.Listen(enabled=True))
     stage("a new host can take over")
+
+    # ---- Version 2. A version 1 host is told and offered nothing of it.
+    w = a.modem.welcome
+    check(w.version == 1 and not w.bandwidths_hz and w.heartbeat_s == 0 and w.aux_calls == 0, "a version 1 Welcome: %s" % w)
+    a.refused(E.UNSUPPORTED, ping=pb.Ping())
+    a.modem.close()
+    b2.modem.close()
+    time.sleep(0.3)
+    a = Host("A", PORT_A, version=2)
+    b = Host("B", PORT_B, version=9)
+    for h in (a, b):
+        w = h.modem.welcome
+        check(w.version == 2 and list(w.bandwidths_hz) == [1900] and w.heartbeat_s == 10 and w.aux_calls == 4 and w.host_buffer > 0,
+              "a version 2 Welcome: %s" % w)
+        h.ask(ping=pb.Ping())
+    stage("version 2 is settled by Hello and Welcome, and Ping is answered")
+
+    # ---- Bandwidth: this modem has one, says so, and refuses another.
+    a.ask(configure=pb.Configure(my_call="W6AAA", bandwidth_hz=1900))
+    b.ask(configure=pb.Configure(my_call="K7BBB"))
+    a.refused(E.BAD_ARGUMENT, configure=pb.Configure(bandwidth_hz=500))
+    b.refused(E.BAD_ARGUMENT, connect=pb.Connect(to="W6AAA", bandwidth_hz=2300))
+
+    # ---- Auxiliary call signs.
+    aux = lambda *calls: pb.Configure(aux_calls=pb.AuxCalls(calls=calls))
+    a.refused(E.BAD_ARGUMENT, configure=aux("A1AAA", "A2AAA", "A3AAA", "A4AAA", "A5AAA"))
+    a.refused(E.BAD_ARGUMENT, configure=aux("W6AAA"))
+    a.refused(E.BAD_ARGUMENT, configure=aux("no"))
+    a.ask(configure=aux("W6AAA-5", "TEST1"))
+    a.ask(listen=pb.Listen(enabled=True))
+    b.ask(connect=pb.Connect(to="TEST1", bandwidth_hz=1900))
+    both(a, b, "a session under an auxiliary call sign", lambda: a.in_session and b.in_session, 60)
+    ca, cb = a.last("connected"), b.last("connected")
+    check(ca.incoming and ca.peer == "K7BBB" and ca.called == "TEST1" and ca.bandwidth_hz == 1900, "A's Connected: %s" % ca)
+    check(not cb.incoming and cb.peer == "TEST1" and cb.called == "K7BBB" and cb.bandwidth_hz == 1900, "B's Connected: %s" % cb)
+    b.ask(data=pb.Data(payload=b"to the auxiliary call"))
+    b.ask(disconnect=pb.Disconnect())
+    both(a, b, "its end", lambda: not a.in_session and not b.in_session, 120)
+    check(a.received == b"to the auxiliary call" and b.last("disconnected").lost == 0, "data under an auxiliary call sign")
+    check(any(k == "heard" and getattr(m, "from") == "TEST1" for k, m in b.log), "A answered as the call sign it was called by")
+    both(a, b, "idle", lambda: a.status[0] == S.IDLE and b.status[0] == S.IDLE and not a.keyed and not b.keyed, 30)
+    b.ask(connect=pb.Connect(to="W6AAA"))
+    both(a, b, "a session under its own call sign", lambda: a.in_session and b.in_session, 60)
+    check(a.last("connected").called == "W6AAA" and b.last("connected").peer == "W6AAA", "A's own call sign still answers")
+    b.ask(disconnect=pb.Disconnect())
+    both(a, b, "its end", lambda: not a.in_session and not b.in_session, 120)
+    both(a, b, "idle", lambda: a.status[0] == S.IDLE and b.status[0] == S.IDLE and not a.keyed and not b.keyed, 30)
+    # Calling out as an auxiliary call sign, and only as one that is set.
+    a.refused(E.BAD_ARGUMENT, connect=pb.Connect(to="K7BBB", call_as="N0CCC"))
+    a.refused(E.BAD_ARGUMENT, connect=pb.Connect(to="TEST1"))
+    b.ask(listen=pb.Listen(enabled=True))
+    a.ask(connect=pb.Connect(to="K7BBB", call_as="TEST1"))
+    both(a, b, "a call made as an auxiliary call sign", lambda: a.in_session and b.in_session, 60)
+    ca, cb = a.last("connected"), b.last("connected")
+    check(not ca.incoming and ca.called == "TEST1" and cb.incoming and cb.peer == "TEST1" and cb.called == "K7BBB", "who called whom: %s %s" % (ca, cb))
+    a.ask(disconnect=pb.Disconnect())
+    both(a, b, "its end", lambda: not a.in_session and not b.in_session, 120)
+    both(a, b, "idle", lambda: a.status[0] == S.IDLE and b.status[0] == S.IDLE and not a.keyed and not b.keyed, 30)
+    # The next call, with nothing said, is made as the station itself.
+    a.ask(connect=pb.Connect(to="K7BBB"))
+    both(a, b, "a call made as itself", lambda: a.in_session and b.in_session, 60)
+    check(a.last("connected").called == "W6AAA" and b.last("connected").peer == "W6AAA", "the next call is made as the station itself")
+    a.ask(disconnect=pb.Disconnect())
+    both(a, b, "its end", lambda: not a.in_session and not b.in_session, 120)
+    both(a, b, "idle", lambda: a.status[0] == S.IDLE and b.status[0] == S.IDLE and not a.keyed and not b.keyed, 30)
+    b.ask(listen=pb.Listen(enabled=False))
+    a.ask(configure=aux())
+    mark = len(b.log)
+    b.ask(connect=pb.Connect(to="TEST1", tries=2))
+    b.wait("nobody to answer", lambda: "disconnected" in b.kinds(mark), 60)
+    check(not a.in_session and "connected" not in b.kinds(mark), "nobody answered")
+    check(b.last("disconnected").reason == R.NO_ANSWER, "a cleared auxiliary call sign is no longer answered")
+    stage("auxiliary call signs are answered, named in Connected, and cleared")
+
+    # ---- Liveness, both ways.
+    before = a.heartbeats
+    a.wait("the modem's heartbeat", lambda: a.heartbeats > before, 2.5 * a.modem.welcome.heartbeat_s)
+    b.modem.close()
+    time.sleep(0.3)
+    b = Host("B", PORT_B, version=2, keepalive_s=1)
+    t = time.monotonic()
+    try:
+        while time.monotonic() - t < 8:
+            b.modem.read(0.5)       # reads, and says nothing
+        raise AssertionError("a host that broke its keepalive promise was kept")
+    except ConnectionError:
+        pass
+    check(2.5 < time.monotonic() - t < 6, "the silent host was dropped after %.1f s where 3 were allowed" % (time.monotonic() - t))
+    stage("the modem keeps its heartbeat, and drops a host that breaks its keepalive")
 
 
 if __name__ == "__main__":

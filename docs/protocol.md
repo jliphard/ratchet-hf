@@ -200,7 +200,7 @@ Every transmission of a packet at a short level is 31 symbols. In Discard and Ch
 
 In incremental redundancy each transmission starts where the previous one ended in the send order.
 
-A packet gets at most 6 transmissions. After that the sender abandons the packet number, returns its bytes to the queue, and builds a new packet at a lower level.
+A packet gets at most 6 transmissions. After that the sender abandons the packet number, returns its bytes to the queue, and builds a new packet at a lower level. At level 0 and the short level that stands for it there is no lower level, and abandoning the packet would throw away what the receiver has gathered, so there a packet gets up to 12. The header's transmission number counts to 7: the ninth and later transmissions carry 7 and are the eighth again, bit for bit, which a receiver adds like any other.
 
 What the receiver does with repeats:
 
@@ -293,7 +293,7 @@ Sender:
 
 - The first packet uses a configured level (2 by default).
 - On "accepted": the packet is done. The next packet uses the level in the acknowledgement.
-- On "not accepted", an unreadable acknowledgement, or none: send the packet's next transmission. After the sixth, abandon the packet (section 9) and continue at one level lower, or at the level asked for if that is lower still.
+- On "not accepted", an unreadable acknowledgement, or none: send the packet's next transmission. After the sixth, or at the slowest level the twelfth, abandon the packet (section 9) and continue at one level lower, or at the level asked for if that is lower still.
 - In discard mode, where the receiver keeps nothing from a failed transmission, a reply that asks for a different level ends the packet at once: its bytes are sent again as a new packet at the level asked for.
 - The transfer ends when the packet marked "last" is accepted.
 
@@ -391,7 +391,7 @@ Whether identification in this form satisfies the rules is for the operator to e
 
 A sounding is a fixed sequence sent one way, with no session and no answer, so that any receiver's recording of it shows what the path did to known packets. It is sent only on an operator's command and once per command.
 
-The sequence is: an Id control frame; four packets; an Id control frame. Transmissions are 0.6 s apart, and each is keyed and unkeyed like any other. The packets are at levels 2, 4, 7 and 9, in that order, numbered 0 to 3. Each carries as many user bytes as its level holds, at stream offset 0: the low byte of successive 64-bit outputs of the generator of section 3 seeded with 0x5EED50D0 plus the level. Each packet is sent as four transmissions:
+The sequence is: an Id control frame; six packets; an Id control frame. Transmissions are 0.6 s apart, and each is keyed and unkeyed like any other. The packets are at levels 0, 1, 2, 4, 7 and 9, in that order, numbered 4, 5, 0, 1, 2 and 3. Levels 2, 4, 7 and 9 were the whole sequence up to release 0.5.3 and keep the numbers they had, so that a reader of either age reads those four from a sounding of either age; one that finds nothing of levels 0 and 1 and something of the others should take the sounding for an older one. Each carries as many user bytes as its level holds, at stream offset 0: the low byte of successive 64-bit outputs of the generator of section 3 seeded with 0x5EED50D0 plus the level. Each packet is sent as four transmissions:
 
 | Part | Symbols | Coded bits | Arrangement on cells |
 |---|---|---|---|
@@ -400,7 +400,7 @@ The sequence is: an Id control frame; four packets; an Id control frame. Transmi
 | 2, top-up | 62 | as transmission 2 of incremental redundancy | 0 |
 | 3, repeat | 125 | as transmission 1 of Chase | 1 |
 
-The header of each has the packet's level, its number in the packet field, the part in the transmission field, the last-packet bit clear and mode 3. A receiver in or out of a session treats a header with mode 3 as unreadable: it sends nothing and keeps nothing. From start to finish the sequence lasts 70.4 s.
+The header of each has the packet's level, its number in the packet field, the part in the transmission field, the last-packet bit clear and mode 3. A receiver in or out of a session treats a header with mode 3 as unreadable: it sends nothing and keeps nothing. From start to finish the sequence lasts 104.0 s.
 
 A reader of a recording decodes the first transmission alone (what discarding gets from one try), the repeat alone (its second try), the first and the repeat added (Chase), and the first with one and with both top-ups added (incremental redundancy).
 

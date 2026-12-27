@@ -37,19 +37,19 @@ def T(id, rust, **kw):
     to.append((pb.ToModem(id=id, **kw), "ToModem { id: %d, cmd: %s }" % (id, rust)))
 
 
-T(1, "Cmd::Hello { version: 1, client: %s }" % s("example 1.0"), hello=pb.Hello(version=1, client="example 1.0"))
-T(2, "Cmd::Hello { version: 0, client: String::new() }", hello=pb.Hello())
-T(3, "Cmd::Hello { version: 4294967295, client: %s }" % s("Grüße"), hello=pb.Hello(version=2**32 - 1, client="Grüße"))
-T(4, "Cmd::Configure { my_call: %s, key_lead_ms: 0, link_timeout_s: 0 }" % s("W6AAA"), configure=pb.Configure(my_call="W6AAA"))
-T(5, "Cmd::Configure { my_call: String::new(), key_lead_ms: 50, link_timeout_s: 0 }", configure=pb.Configure(key_lead_ms=50))
-T(6, "Cmd::Configure { my_call: %s, key_lead_ms: 300, link_timeout_s: 120 }" % s("VE3-ABC/P"),
+T(1, "Cmd::Hello { version: 1, client: %s, keepalive_s: 0 }" % s("example 1.0"), hello=pb.Hello(version=1, client="example 1.0"))
+T(2, "Cmd::Hello { version: 0, client: String::new(), keepalive_s: 0 }", hello=pb.Hello())
+T(3, "Cmd::Hello { version: 4294967295, client: %s, keepalive_s: 0 }" % s("Grüße"), hello=pb.Hello(version=2**32 - 1, client="Grüße"))
+T(4, "Cmd::Configure { my_call: %s, key_lead_ms: 0, link_timeout_s: 0, bandwidth_hz: 0, aux_calls: None }" % s("W6AAA"), configure=pb.Configure(my_call="W6AAA"))
+T(5, "Cmd::Configure { my_call: String::new(), key_lead_ms: 50, link_timeout_s: 0, bandwidth_hz: 0, aux_calls: None }", configure=pb.Configure(key_lead_ms=50))
+T(6, "Cmd::Configure { my_call: %s, key_lead_ms: 300, link_timeout_s: 120, bandwidth_hz: 0, aux_calls: None }" % s("VE3-ABC/P"),
   configure=pb.Configure(my_call="VE3-ABC/P", key_lead_ms=300, link_timeout_s=120))
-T(7, "Cmd::Configure { my_call: String::new(), key_lead_ms: 0, link_timeout_s: 0 }", configure=pb.Configure())
+T(7, "Cmd::Configure { my_call: String::new(), key_lead_ms: 0, link_timeout_s: 0, bandwidth_hz: 0, aux_calls: None }", configure=pb.Configure())
 T(8, "Cmd::Listen { enabled: true }", listen=pb.Listen(enabled=True))
 T(9, "Cmd::Listen { enabled: false }", listen=pb.Listen())
-T(7, "Cmd::Connect { to: %s, tries: 5 }" % s("K7BBB"), connect=pb.Connect(to="K7BBB", tries=5))
-T(10, "Cmd::Connect { to: %s, tries: 0 }" % s("K7BBB"), connect=pb.Connect(to="K7BBB"))
-T(11, "Cmd::Connect { to: String::new(), tries: 300 }", connect=pb.Connect(tries=300))
+T(7, "Cmd::Connect { to: %s, tries: 5, bandwidth_hz: 0, call_as: String::new() }" % s("K7BBB"), connect=pb.Connect(to="K7BBB", tries=5))
+T(10, "Cmd::Connect { to: %s, tries: 0, bandwidth_hz: 0, call_as: String::new() }" % s("K7BBB"), connect=pb.Connect(to="K7BBB"))
+T(11, "Cmd::Connect { to: String::new(), tries: 300, bandwidth_hz: 0, call_as: String::new() }", connect=pb.Connect(tries=300))
 T(12, "Cmd::Data(%s)" % b(b"hello"), data=pb.Data(payload=b"hello"))
 T(13, "Cmd::Data(Vec::new())", data=pb.Data())
 blob = bytes((i * 7 + 3) % 256 for i in range(300))
@@ -61,7 +61,15 @@ T(18, "Cmd::Identify", identify=pb.Identify())
 T(0, "Cmd::Identify", identify=pb.Identify())
 T(2**32 - 1, "Cmd::Abort", abort=pb.Abort())
 T(128, "Cmd::Disconnect", disconnect=pb.Disconnect())
-T(19, "Cmd::Unknown")
+T(19, "Cmd::Ping", ping=pb.Ping())
+T(20, "Cmd::Hello { version: 2, client: %s, keepalive_s: 15 }" % s("example 1.0"), hello=pb.Hello(version=2, client="example 1.0", keepalive_s=15))
+T(21, "Cmd::Configure { my_call: String::new(), key_lead_ms: 0, link_timeout_s: 0, bandwidth_hz: 500, aux_calls: None }", configure=pb.Configure(bandwidth_hz=500))
+T(22, "Cmd::Configure { my_call: %s, key_lead_ms: 0, link_timeout_s: 0, bandwidth_hz: 2750, aux_calls: Some(vec![%s, %s]) }" % (s("W6AAA"), s("W6AAA-5"), s("TEST1")),
+  configure=pb.Configure(my_call="W6AAA", bandwidth_hz=2750, aux_calls=pb.AuxCalls(calls=["W6AAA-5", "TEST1"])))
+T(23, "Cmd::Configure { my_call: String::new(), key_lead_ms: 0, link_timeout_s: 0, bandwidth_hz: 0, aux_calls: Some(Vec::new()) }", configure=pb.Configure(aux_calls=pb.AuxCalls()))
+T(24, "Cmd::Connect { to: %s, tries: 3, bandwidth_hz: 2300, call_as: String::new() }" % s("K7BBB"), connect=pb.Connect(to="K7BBB", tries=3, bandwidth_hz=2300))
+T(25, "Cmd::Connect { to: %s, tries: 0, bandwidth_hz: 0, call_as: %s }" % (s("K7BBB"), s("TEST1")), connect=pb.Connect(to="K7BBB", call_as="TEST1"))
+T(26, "Cmd::Unknown")
 T(0, "Cmd::Unknown")
 
 frm = []
@@ -75,9 +83,14 @@ E = ["Ok", "WrongState", "BadArgument", "QueueFull", "Unsupported"]
 S = ["Idle", "Calling", "Connected", "Closing"]
 R = ["ClosedByHost", "ClosedByPeer", "TimedOut", "NoAnswer", "Aborted"]
 
-F("Welcome { version: 1, modem: %s, max_payload: 2048, queue_limit: 16384 }" % s("ratchet-modem 0.5.0"),
+F("Welcome { version: 1, modem: %s, max_payload: 2048, queue_limit: 16384, bandwidths_hz: Vec::new(), heartbeat_s: 0, aux_calls: 0, host_buffer: 0 }" % s("ratchet-modem 0.5.0"),
   welcome=pb.Welcome(version=1, modem="ratchet-modem 0.5.0", max_payload=2048, queue_limit=16384))
-F("Welcome { version: 0, modem: String::new(), max_payload: 0, queue_limit: 0 }", welcome=pb.Welcome())
+F("Welcome { version: 2, modem: %s, max_payload: 2048, queue_limit: 16384, bandwidths_hz: vec![1900], heartbeat_s: 10, aux_calls: 4, host_buffer: 4194304 }" % s("ratchet-modem 0.6.0"),
+  welcome=pb.Welcome(version=2, modem="ratchet-modem 0.6.0", max_payload=2048, queue_limit=16384, bandwidths_hz=[1900], heartbeat_s=10, aux_calls=4, host_buffer=4194304))
+F("Welcome { version: 2, modem: %s, max_payload: 0, queue_limit: 0, bandwidths_hz: vec![500, 2300, 2750], heartbeat_s: 0, aux_calls: 0, host_buffer: 0 }" % s("m"),
+  welcome=pb.Welcome(version=2, modem="m", bandwidths_hz=[500, 2300, 2750]))
+F("Connected { peer: %s, incoming: true, bandwidth_hz: 1900, called: %s }" % (s("K7BBB"), s("TEST1")), connected=pb.Connected(peer="K7BBB", incoming=True, bandwidth_hz=1900, called="TEST1"))
+F("Welcome { version: 0, modem: String::new(), max_payload: 0, queue_limit: 0, bandwidths_hz: Vec::new(), heartbeat_s: 0, aux_calls: 0, host_buffer: 0 }", welcome=pb.Welcome())
 for i, e in enumerate(E):
     F("Result { id: %d, error: Error::%s, detail: String::new() }" % (i + 1, e), result=pb.Result(id=i + 1, error=i))
 F("Result { id: 77, error: Error::WrongState, detail: %s }" % s("no session is open"),
@@ -87,8 +100,8 @@ for i, st in enumerate(S):
     F("Status { state: State::%s, peer: %s, listening: %s }" % (st, s("K7BBB") if i else "String::new()", "true" if i % 2 else "false"),
       status=pb.Status(state=i, peer="K7BBB" if i else "", listening=bool(i % 2)))
 F("Status { state: State::Idle, peer: String::new(), listening: true }", status=pb.Status(listening=True))
-F("Connected { peer: %s, incoming: false }" % s("K7BBB"), connected=pb.Connected(peer="K7BBB"))
-F("Connected { peer: %s, incoming: true }" % s("W6AAA"), connected=pb.Connected(peer="W6AAA", incoming=True))
+F("Connected { peer: %s, incoming: false, bandwidth_hz: 0, called: String::new() }" % s("K7BBB"), connected=pb.Connected(peer="K7BBB"))
+F("Connected { peer: %s, incoming: true, bandwidth_hz: 0, called: String::new() }" % s("W6AAA"), connected=pb.Connected(peer="W6AAA", incoming=True))
 F("Data(%s)" % b(blob), data=pb.Data(payload=blob))
 F("Data(%s)" % b(b"x"), data=pb.Data(payload=b"x"))
 F("Data(Vec::new())", data=pb.Data())

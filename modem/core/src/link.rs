@@ -23,7 +23,7 @@
 
 use crate::ack::{self, ACK_LEN};
 use crate::fec::{encode, send_order, viterbi, TAIL};
-use crate::frame::{self, Frame, Header, Kind, Mode, CONTROL_INFO, LEVELS, MAX_TX};
+use crate::frame::{self, Frame, Header, Kind, Mode, CONTROL_INFO, LEVELS};
 use crate::ofdm::{payload_bits, Ofdm, HDR_INFO, HDR_SYMS, OFFSET_LEAD, SAMPLES_PER_HZ, SYM};
 use crate::sync::{chirp, Detector, CHIRP_LEN, DETECT};
 use crate::FS;
@@ -159,6 +159,8 @@ pub struct Stats {
     pub repeated: u64,
     /// Sender: acknowledgements that never arrived. Receiver: headers that failed.
     pub missed: u64,
+    /// Headers not readable alone that were taken for one that was due.
+    pub expected: u64,
     /// User bytes delivered, in both directions together.
     pub bytes: u64,
     /// Of those, bytes this station sent and the other acknowledged.
@@ -243,6 +245,8 @@ pub struct Station {
     recv: RecvState,
     cur: Option<RxPacket>,
     delivered_pkt: Option<u8>,
+    /// The header of the last data transmission received in this session.
+    rx_last: Option<Header>,
     expected: u32,
     margin: f32,
     backoff_db: f32,
@@ -283,6 +287,10 @@ pub struct Station {
     checks: u32,
     // Set while running, by a host program.
     listening: bool,
+    /// Call signs answered to besides the station's own.
+    aux: Vec<String>,
+    /// The one of them the station was last called by, while it goes by it.
+    acting: Option<String>,
     id_due: bool,
     call_tries: u32,
     link_timeout: u64,
@@ -350,6 +358,8 @@ impl Station {
             confirmed: 0,
             checks: 0,
             listening: true,
+            aux: Vec::new(),
+            acting: None,
             id_due: false,
             call_tries: CALL_TRIES,
             link_timeout: LINK_TIMEOUT,
@@ -376,6 +386,7 @@ impl Station {
             recv: RecvState::Listen,
             cur: None,
             delivered_pkt: None,
+            rx_last: None,
             expected: 0,
             backoff_db: 0.0,
             level_penalty: [0.0; LEVELS.len()],
@@ -451,9 +462,12 @@ impl Station {
 
     /// Calls a station. Returns false if a session is open or being set up.
     pub fn call(&mut self, to: &str, tries: u32) -> bool {
-        if self.connected || self.calling() || self.my_call().is_empty() {
+        if self.connected || self.calling() || self.own_call().is_empty() {
             return false;
         }
+        // A station that calls does so under its own name, unless told
+        // which of its others to use.
+        self.acting = None;
         if let Some(c) = &mut self.cfg.calls {
             c.to = to.to_string();
         }
@@ -717,13 +731,90 @@ impl Station {
             return None;
         }
         let bits = viterbi(&soft, HDR_INFO + TAIL);
-        let frame = frame::parse_frame(&bits[..HDR_INFO]);
+        let mut frame = frame::parse_frame(&bits[..HDR_INFO]);
+        if frame.is_none() && (self.connected || self.cfg.calls.is_none()) {
+            frame = self.expected_header(&soft);
+            if let Some(f) = &frame {
+                self.stats.expected += 1;
+                self.note(format!("header not readable alone, but it agrees with one that was due: {f:?}"));
+            }
+        }
         // The rest of this transmission is read from what the header settled on.
         self.ofdm.cfo_hz = self.ofdm.cfo_used();
         if frame.is_some() {
             self.cfo = self.ofdm.cfo_hz;
         }
         frame
+    }
+
+    /// The header this one must be, if it agrees well enough with one of the
+    /// few that can come next in a session: the packet in hand again, the
+    /// one before it again (our answer was lost), the next packet, or the
+    /// other station identifying or leaving. Asking which of some seventy
+    /// headers this is takes about 2 dB less signal than asking which of
+    /// sixty-five thousand, and is wrong about as rarely as the header's own
+    /// checksum is fooled. What follows a header has its own checksum too.
+    fn expected_header(&self, soft: &[f32]) -> Option<Frame> {
+        /// Agreement, of 1, that noise reaches once in some four hundred tries.
+        const AGREE: f32 = 0.5;
+        /// The same for a session's first packet, which has more it could be.
+        const AGREE_FIRST: f32 = 0.55;
+        /// And by how much the best must beat the next.
+        const CLEAR: f32 = 0.1;
+        let mut due: Vec<(Vec<u8>, Frame)> = Vec::new();
+        let mut add = |h: Header| due.push((h.to_bits(), Frame::Data(h)));
+        let levels = || (0..LEVELS.len()).chain(frame::SHORT_BASE..frame::SHORT_BASE + frame::SHORT.len());
+        let need = match self.rx_last {
+            Some(last) => {
+                // The last packet heard, sent again: in hand, or accepted and the answer lost.
+                for more in 1..=3 {
+                    add(Header { txn: (last.txn + more).min(frame::TXN_MAX), ..last });
+                }
+                // The next packet, at any level, first or second transmission.
+                let pkt = (last.pkt + 1) & 63;
+                for level in levels() {
+                    for last_of_all in [false, true] {
+                        for txn in 0..2 {
+                            add(Header { level, pkt, txn, last: last_of_all, mode: last.mode });
+                        }
+                    }
+                }
+                AGREE
+            }
+            None => {
+                // Nothing yet in this session: its first packet, sent some number
+                // of times already, the way this station itself would repeat it.
+                for level in levels() {
+                    for last_of_all in [false, true] {
+                        for txn in 0..4 {
+                            add(Header { level, pkt: 0, txn, last: last_of_all, mode: self.cfg.mode });
+                        }
+                    }
+                }
+                AGREE_FIRST
+            }
+        };
+        for kind in [Kind::Id, Kind::Disconnect] {
+            due.push((frame::control_header_bits(kind), Frame::Control(kind)));
+        }
+        let agree = |bits: &[u8]| -> f32 {
+            let (mut dot, mut all) = (0f32, 0f32);
+            for (v, b) in soft.iter().zip(encode(bits)) {
+                dot += if b == 0 { *v } else { -*v };
+                all += v.abs();
+            }
+            if all > 0.0 {
+                dot / all
+            } else {
+                0.0
+            }
+        };
+        let mut scored: Vec<(f32, usize)> = due.iter().enumerate().map(|(i, (bits, _))| (agree(bits), i)).collect();
+        scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let (best, at) = scored[0];
+        // The same header listed twice ties with itself and is no rival.
+        let next = scored.iter().find(|(_, i)| due[*i].0 != due[at].0).map_or(0.0, |s| s.0);
+        (best >= need && best - next >= CLEAR).then(|| due[at].1.clone())
     }
 
     /// Looks for a chirp starting no later than `limit`. Returns its first sample.
@@ -835,9 +926,48 @@ impl Station {
         self.recv = RecvState::Listen;
     }
 
-    /// This station's call sign; empty without one.
+    /// The call sign this station goes by now: the auxiliary one it was last
+    /// called by, in that session and until the next begins, and otherwise
+    /// its own. Empty without one.
     pub fn my_call(&self) -> String {
+        match &self.acting {
+            Some(call) => call.clone(),
+            None => self.own_call(),
+        }
+    }
+
+    /// This station's own call sign, whatever it was last called by.
+    pub fn own_call(&self) -> String {
         self.cfg.calls.as_ref().map(|c| c.my.clone()).unwrap_or_default()
+    }
+
+    /// As `call`, under one of the station's auxiliary call signs. Returns
+    /// false if `me` is neither one of them nor the station's own.
+    pub fn call_as(&mut self, to: &str, tries: u32, me: &str) -> bool {
+        if !self.answers_to(me) || !self.call(to, tries) {
+            return false;
+        }
+        self.acting = (me != self.own_call()).then(|| me.to_string());
+        true
+    }
+
+    /// Whether `call` is this station by any of its names.
+    pub fn answers_to(&self, call: &str) -> bool {
+        call == self.own_call() || self.aux.iter().any(|a| a == call)
+    }
+
+    /// Further call signs to answer to. A station called by one of them
+    /// answers, identifies and says goodbye as that one for the session.
+    /// Returns false, and changes nothing, in a session or while calling.
+    pub fn set_aux_calls(&mut self, calls: &[String]) -> bool {
+        if self.connected || self.calling() {
+            return false;
+        }
+        self.aux = calls.to_vec();
+        if self.acting.as_ref().is_some_and(|a| !self.aux.contains(a)) {
+            self.acting = None;
+        }
+        true
     }
 
     /// The station a control frame of this kind is about: the one being called,
@@ -889,6 +1019,7 @@ impl Station {
     fn new_session(&mut self) {
         self.cur = None;
         self.delivered_pkt = None;
+        self.rx_last = None;
         self.expected = 0;
         self.ended = false;
         self.gone = false;
@@ -1201,22 +1332,24 @@ impl Station {
                         return;
                     }
                     let p = self.pkt.as_ref().unwrap();
+                    // Past what a header can count, it is the last one again.
+                    let txn = p.txn.min(frame::TXN_MAX);
                     let hdr = Header {
                         level: p.level,
                         pkt: p.pkt,
-                        txn: p.txn,
+                        txn,
                         last: p.last,
                         mode: self.cfg.mode,
                     };
                     let bps = frame::spec(p.level).bps;
-                    let nsym = frame::nsym_for(self.cfg.mode, p.txn, p.level);
-                    let start = frame::start_for(self.cfg.mode, p.txn, p.level);
+                    let nsym = frame::nsym_for(self.cfg.mode, txn, p.level);
+                    let start = frame::start_for(self.cfg.mode, txn, p.level);
                     let bits: Vec<u8> = (0..payload_bits(nsym, bps))
                         .map(|i| p.code[p.order[(start + i) % p.order.len()] as usize])
                         .collect();
                     let mut wave = chirp(true);
                     // A Chase repeat carries the same bits, on other cells.
-                    self.ofdm.arrangement = if self.cfg.mode == Mode::Chase { p.txn } else { 0 };
+                    self.ofdm.arrangement = if self.cfg.mode == Mode::Chase { txn } else { 0 };
                     self.ofdm.trim = frame::trim(p.level);
                     wave.extend(
                         self.ofdm
@@ -1491,7 +1624,7 @@ impl Station {
             self.level = asked.unwrap();
             return;
         }
-        if p.txn >= MAX_TX {
+        if p.txn >= frame::max_tx(p.level) {
             // Give up on this packet: put its bytes back and start again lower down.
             let p = self.pkt.take().unwrap();
             for b in p.data.iter().rev() {
@@ -1500,7 +1633,7 @@ impl Station {
             self.level = asked.unwrap_or(robust).min(robust.saturating_sub(1));
             self.note(format!(
                 "packet {} abandoned after {} transmissions",
-                p.pkt, MAX_TX
+                p.pkt, p.txn
             ));
         }
     }
@@ -1757,11 +1890,15 @@ impl Station {
             self.note("control frame unreadable".into());
             return None;
         };
-        let my = self.my_call();
         if self.cfg.calls.is_none() {
             self.note(format!("heard {kind:?} from {from}"));
             return None;
         }
+        // A call to this station by any of its names opens a session under that name.
+        if kind == Kind::Connect && !self.connected && self.listening && !self.calling() && (to == self.own_call() || self.aux.contains(&to)) {
+            self.acting = (to != self.own_call()).then(|| to.clone());
+        }
+        let my = self.my_call();
         if self.connected && from == self.peer && kind != Kind::Connect {
             self.confirm(count);
         }
@@ -1825,6 +1962,7 @@ impl Station {
         soft.snr_db = frame::reference_snr(soft.snr_db, hdr.level);
         self.ofdm.arrangement = 0;
         self.last_heard = self.now;
+        self.rx_last = Some(hdr);
         if self.delivered_pkt == Some(hdr.pkt) {
             return (true, soft.snr_db, false); // our earlier acknowledgement was lost
         }

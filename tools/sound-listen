@@ -19,7 +19,7 @@ reading of each are kept; a summary is printed.
 
 Start with --tone. A tone is found some 30 dB below where data can be read,
 and takes 15 seconds, so it says which receivers hear the station at all and
-how strongly, before 70 seconds are spent on a sounding none of them can read.
+how strongly, before 104 seconds are spent on a sounding none of them can read.
 
 It needs kiwiclient, the KiwiSDR project's own recording program:
 
@@ -40,7 +40,13 @@ With --transmit it also sends: when the receivers are recording it starts
 ratchet-modem itself, with your call sign from --user, the sound device from
 --audio and the keying from --rigctld. Listen on the frequency before you
 press Return: after that, the transmitter is keyed without asking again.
-tools/preflight sets a Lab599 TX-500 station up for this.
+tools/preflight sets a Lab599 TX-500 station up for this, and --preflight
+runs it first, with the same frequency and sound device, so that one command
+tunes the radio, records, sends and reads:
+
+    uv run --script tools/sound-listen 7113 --both --transmit --preflight --user YOURCALL
+
+Nothing is recorded or sent if the preflight fails.
 
 These receivers belong to the people who run them. This connects a few
 seconds before the transmission and leaves straight after; keep it that way.
@@ -59,7 +65,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
-SOUNDING = 71          # seconds a sounding lasts, rounded up
+SOUNDING = 105         # seconds a sounding lasts, rounded up
 TONE = 15              # seconds the tone and its two identifications last, rounded up
 SETTLE = 12            # seconds allowed for the receivers to answer
 
@@ -164,6 +170,7 @@ def main():
     ap.add_argument("--transmit", action="store_true", help="send the transmission too, when the receivers are recording")
     ap.add_argument("--audio", default="USB Audio", help="with --transmit: the sound device the radio is on (default \"USB Audio\")")
     ap.add_argument("--rigctld", default="127.0.0.1:4532", help="with --transmit: where rigctld listens (default 127.0.0.1:4532); \"none\" to key by VOX tone")
+    ap.add_argument("--preflight", action="store_true", help="with --transmit: run tools/preflight first, which sets a Lab599 TX-500 to this frequency and starts rigctld")
     ap.add_argument("--yes", action="store_true", help="do not wait for Return before the countdown")
     a = ap.parse_args()
 
@@ -183,6 +190,19 @@ def main():
     user = a.user or input("Your call sign (the receivers' owners see who connects): ").strip()
     if not user:
         sys.exit("A call sign or name is needed: receivers show their owners who is connected.")
+    if a.preflight:
+        if not a.transmit:
+            sys.exit("--preflight goes with --transmit: it sets the radio up to send.")
+        if a.rigctld == "none" or not a.rigctld.startswith(("127.0.0.1:", "localhost:")):
+            sys.exit("--preflight starts its own rigctld on this computer, so --rigctld must be 127.0.0.1:PORT.")
+        cmd = [sys.executable, os.path.join(REPO, "tools", "preflight"), f"{a.freq:g}", "--audio", a.audio,
+               "--rigctld-port", a.rigctld.rsplit(":", 1)[1], "--modem", modem]
+        if shutil.which("uv"):
+            cmd = ["uv", "run", "--script"] + cmd[1:]
+        print(f"Preflight: setting the radio to {a.freq:g} kHz.")
+        if subprocess.run(cmd).returncode != 0:
+            sys.exit("The preflight failed, so nothing was recorded or sent. Put right what it reports and run this again.")
+        print()
     os.makedirs(a.out, exist_ok=True)
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H_%M_%SZ")
 

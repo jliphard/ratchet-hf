@@ -16,7 +16,7 @@ pub const MAGIC: [u8; 2] = [0xD7, 0x52];
 /// Longest message, without its prefix.
 pub const MAX_MESSAGE: usize = 4096;
 /// The interface version this code speaks.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ToModem {
@@ -26,14 +26,17 @@ pub struct ToModem {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cmd {
-    Hello { version: u32, client: String },
-    Configure { my_call: String, key_lead_ms: u32, link_timeout_s: u32 },
+    Hello { version: u32, client: String, keepalive_s: u32 },
+    /// `aux_calls` is `None` when the host left the list out, which keeps
+    /// it, and `Some` when it sent one, which replaces it.
+    Configure { my_call: String, key_lead_ms: u32, link_timeout_s: u32, bandwidth_hz: u32, aux_calls: Option<Vec<String>> },
     Listen { enabled: bool },
-    Connect { to: String, tries: u32 },
+    Connect { to: String, tries: u32, bandwidth_hz: u32, call_as: String },
     Data(Vec<u8>),
     Disconnect,
     Abort,
     Identify,
+    Ping,
     /// A request this version does not know, or a message with none.
     Unknown,
 }
@@ -66,10 +69,19 @@ pub enum Reason {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum FromModem {
-    Welcome { version: u32, modem: String, max_payload: u32, queue_limit: u32 },
+    Welcome {
+        version: u32,
+        modem: String,
+        max_payload: u32,
+        queue_limit: u32,
+        bandwidths_hz: Vec<u32>,
+        heartbeat_s: u32,
+        aux_calls: u32,
+        host_buffer: u32,
+    },
     Result { id: u32, error: Error, detail: String },
     Status { state: State, peer: String, listening: bool },
-    Connected { peer: String, incoming: bool },
+    Connected { peer: String, incoming: bool, bandwidth_hz: u32, called: String },
     Data(Vec<u8>),
     Progress { accepted: u64, delivered: u64 },
     Disconnected { peer: String, reason: Reason, delivered: u64, lost: u64, received: u64 },
@@ -123,24 +135,36 @@ impl ToModem {
         m.num(1, self.id as u64);
         let mut s = W::default();
         let field = match &self.cmd {
-            Cmd::Hello { version, client } => {
+            Cmd::Hello { version, client, keepalive_s } => {
                 s.num(1, *version as u64);
                 s.bytes(2, client.as_bytes());
+                s.num(3, *keepalive_s as u64);
                 2
             }
-            Cmd::Configure { my_call, key_lead_ms, link_timeout_s } => {
+            Cmd::Configure { my_call, key_lead_ms, link_timeout_s, bandwidth_hz, aux_calls } => {
                 s.bytes(1, my_call.as_bytes());
                 s.num(2, *key_lead_ms as u64);
                 s.num(3, *link_timeout_s as u64);
+                s.num(4, *bandwidth_hz as u64);
+                if let Some(calls) = aux_calls {
+                    let mut list = W::default();
+                    for call in calls {
+                        // A repeated field: every entry is written, empty or not.
+                        list.sub(1, call.as_bytes());
+                    }
+                    s.sub(5, &list.0);
+                }
                 3
             }
             Cmd::Listen { enabled } => {
                 s.num(1, *enabled as u64);
                 4
             }
-            Cmd::Connect { to, tries } => {
+            Cmd::Connect { to, tries, bandwidth_hz, call_as } => {
                 s.bytes(1, to.as_bytes());
                 s.num(2, *tries as u64);
+                s.num(3, *bandwidth_hz as u64);
+                s.bytes(4, call_as.as_bytes());
                 5
             }
             Cmd::Data(payload) => {
@@ -150,6 +174,7 @@ impl ToModem {
             Cmd::Disconnect => 7,
             Cmd::Abort => 8,
             Cmd::Identify => 9,
+            Cmd::Ping => 10,
             Cmd::Unknown => return m.0,
         };
         m.sub(field, &s.0);
@@ -161,11 +186,20 @@ impl FromModem {
     pub fn encode(&self) -> Vec<u8> {
         let mut s = W::default();
         let field = match self {
-            FromModem::Welcome { version, modem, max_payload, queue_limit } => {
+            FromModem::Welcome { version, modem, max_payload, queue_limit, bandwidths_hz, heartbeat_s, aux_calls, host_buffer } => {
                 s.num(1, *version as u64);
                 s.bytes(2, modem.as_bytes());
                 s.num(3, *max_payload as u64);
                 s.num(4, *queue_limit as u64);
+                // Repeated numbers go packed: one field holding them all.
+                let mut list = W::default();
+                for hz in bandwidths_hz {
+                    list.varint(*hz as u64);
+                }
+                s.bytes(5, &list.0);
+                s.num(6, *heartbeat_s as u64);
+                s.num(7, *aux_calls as u64);
+                s.num(8, *host_buffer as u64);
                 1
             }
             FromModem::Result { id, error, detail } => {
@@ -180,9 +214,11 @@ impl FromModem {
                 s.num(3, *listening as u64);
                 3
             }
-            FromModem::Connected { peer, incoming } => {
+            FromModem::Connected { peer, incoming, bandwidth_hz, called } => {
                 s.bytes(1, peer.as_bytes());
                 s.num(2, *incoming as u64);
+                s.num(3, *bandwidth_hz as u64);
+                s.bytes(4, called.as_bytes());
                 4
             }
             FromModem::Data(payload) => {
@@ -342,29 +378,42 @@ impl ToModem {
             let Value::Bytes(sub) = v else { return Some(()) };
             cmd = match field {
                 2 => {
-                    let (mut version, mut client) = (0, String::new());
+                    let (mut version, mut client, mut keepalive_s) = (0, String::new(), 0);
                     fields(sub, |f, v| {
                         match f {
                             1 => version = v.num()? as u32,
                             2 => client = v.text()?,
+                            3 => keepalive_s = v.num()? as u32,
                             _ => {}
                         }
                         Some(())
                     })?;
-                    Cmd::Hello { version, client }
+                    Cmd::Hello { version, client, keepalive_s }
                 }
                 3 => {
-                    let (mut my_call, mut key_lead_ms, mut link_timeout_s) = (String::new(), 0, 0);
+                    let (mut my_call, mut key_lead_ms, mut link_timeout_s, mut bandwidth_hz) = (String::new(), 0, 0, 0);
+                    let mut aux_calls = None;
                     fields(sub, |f, v| {
                         match f {
                             1 => my_call = v.text()?,
                             2 => key_lead_ms = v.num()? as u32,
                             3 => link_timeout_s = v.num()? as u32,
+                            4 => bandwidth_hz = v.num()? as u32,
+                            5 => {
+                                // Sent twice, the lists join, as the standard says.
+                                let calls: &mut Vec<String> = aux_calls.get_or_insert_with(Vec::new);
+                                fields(v.bytes()?, |f, v| {
+                                    if f == 1 {
+                                        calls.push(v.text()?);
+                                    }
+                                    Some(())
+                                })?;
+                            }
                             _ => {}
                         }
                         Some(())
                     })?;
-                    Cmd::Configure { my_call, key_lead_ms, link_timeout_s }
+                    Cmd::Configure { my_call, key_lead_ms, link_timeout_s, bandwidth_hz, aux_calls }
                 }
                 4 => {
                     let mut enabled = false;
@@ -377,16 +426,18 @@ impl ToModem {
                     Cmd::Listen { enabled }
                 }
                 5 => {
-                    let (mut to, mut tries) = (String::new(), 0);
+                    let (mut to, mut tries, mut bandwidth_hz, mut call_as) = (String::new(), 0, 0, String::new());
                     fields(sub, |f, v| {
                         match f {
                             1 => to = v.text()?,
                             2 => tries = v.num()? as u32,
+                            3 => bandwidth_hz = v.num()? as u32,
+                            4 => call_as = v.text()?,
                             _ => {}
                         }
                         Some(())
                     })?;
-                    Cmd::Connect { to, tries }
+                    Cmd::Connect { to, tries, bandwidth_hz, call_as }
                 }
                 6 => {
                     let mut payload = Vec::new();
@@ -401,6 +452,7 @@ impl ToModem {
                 7 => fields(sub, |_, _| Some(())).map(|_| Cmd::Disconnect)?,
                 8 => fields(sub, |_, _| Some(())).map(|_| Cmd::Abort)?,
                 9 => fields(sub, |_, _| Some(())).map(|_| Cmd::Identify)?,
+                10 => fields(sub, |_, _| Some(())).map(|_| Cmd::Ping)?,
                 _ => Cmd::Unknown,
             };
             Some(())
@@ -419,17 +471,32 @@ impl FromModem {
             out = Some(match field {
                 1 => {
                     let (mut version, mut modem, mut max_payload, mut queue_limit) = (0, String::new(), 0, 0);
+                    let (mut bandwidths_hz, mut heartbeat_s, mut aux_calls, mut host_buffer) = (Vec::new(), 0, 0, 0);
                     fields(sub, |f, v| {
                         match f {
                             1 => version = v.num()? as u32,
                             2 => modem = v.text()?,
                             3 => max_payload = v.num()? as u32,
                             4 => queue_limit = v.num()? as u32,
+                            // Packed, as it is written, or one number at a time.
+                            5 => match v {
+                                Value::Num(hz) => bandwidths_hz.push(hz as u32),
+                                Value::Bytes(list) => {
+                                    let mut r = R(list);
+                                    while !r.0.is_empty() {
+                                        bandwidths_hz.push(r.varint()? as u32);
+                                    }
+                                }
+                                _ => return None,
+                            },
+                            6 => heartbeat_s = v.num()? as u32,
+                            7 => aux_calls = v.num()? as u32,
+                            8 => host_buffer = v.num()? as u32,
                             _ => {}
                         }
                         Some(())
                     })?;
-                    FromModem::Welcome { version, modem, max_payload, queue_limit }
+                    FromModem::Welcome { version, modem, max_payload, queue_limit, bandwidths_hz, heartbeat_s, aux_calls, host_buffer }
                 }
                 2 => {
                     let (mut id, mut error, mut detail) = (0, Error::Ok, String::new());
@@ -475,16 +542,18 @@ impl FromModem {
                     FromModem::Status { state, peer, listening }
                 }
                 4 => {
-                    let (mut peer, mut incoming) = (String::new(), false);
+                    let (mut peer, mut incoming, mut bandwidth_hz, mut called) = (String::new(), false, 0, String::new());
                     fields(sub, |f, v| {
                         match f {
                             1 => peer = v.text()?,
                             2 => incoming = v.num()? != 0,
+                            3 => bandwidth_hz = v.num()? as u32,
+                            4 => called = v.text()?,
                             _ => {}
                         }
                         Some(())
                     })?;
-                    FromModem::Connected { peer, incoming }
+                    FromModem::Connected { peer, incoming, bandwidth_hz, called }
                 }
                 5 => {
                     let mut payload = Vec::new();
@@ -609,7 +678,7 @@ mod tests {
 
     #[test]
     fn the_example_in_the_document() {
-        let m = ToModem { id: 7, cmd: Cmd::Connect { to: "K7BBB".into(), tries: 5 } };
+        let m = ToModem { id: 7, cmd: Cmd::Connect { to: "K7BBB".into(), tries: 5, bandwidth_hz: 0, call_as: String::new() } };
         assert_eq!(framed(&m.encode()), hex("d752000d08072a090a054b3742424210 05".replace(' ', "").as_str()));
     }
 
@@ -618,7 +687,7 @@ mod tests {
         // Connect with an added field 15 (a number), an added field 16 (text)
         // inside, and an added top-level field 30: written by the Python library.
         let m = ToModem::decode(&hex(NEWER_CONNECT)).unwrap();
-        assert_eq!(m, ToModem { id: 9, cmd: Cmd::Connect { to: "K7BBB".into(), tries: 2 } });
+        assert_eq!(m, ToModem { id: 9, cmd: Cmd::Connect { to: "K7BBB".into(), tries: 2, bandwidth_hz: 0, call_as: String::new() } });
         // A request of a kind not yet invented keeps its id, so it can be refused.
         let m = ToModem::decode(&hex(NEWER_KIND)).unwrap();
         assert_eq!(m, ToModem { id: 10, cmd: Cmd::Unknown });

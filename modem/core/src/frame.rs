@@ -129,6 +129,24 @@ pub fn reference_snr(measured_db: f32, level: usize) -> f32 {
     trim(level).reference(measured_db)
 }
 
+/// The largest transmission number a header can carry, in its three bits.
+pub const TXN_MAX: usize = 7;
+/// Transmissions allowed for one packet at the slowest level. There is no
+/// slower level to fall back to, and giving the packet up throws away what
+/// the receiver has gathered, so the sender keeps adding to it. After the
+/// eighth they all carry the transmission number `TXN_MAX` and are that
+/// transmission again.
+pub const MAX_TX_SLOWEST: usize = 12;
+
+/// Transmissions allowed for one packet at `level`.
+pub fn max_tx(level: usize) -> usize {
+    if equiv(level) == 0 {
+        MAX_TX_SLOWEST
+    } else {
+        MAX_TX
+    }
+}
+
 /// Transmissions allowed for one packet before it is rebuilt at a lower level.
 pub const MAX_TX: usize = 6;
 /// Bytes of a packet that are not user data: length, stream offset, checksum.

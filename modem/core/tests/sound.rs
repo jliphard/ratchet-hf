@@ -27,7 +27,7 @@ fn a_strong_steady_signal_gives_every_packet_at_once() {
 
 #[test]
 fn below_every_level_nothing_is_claimed() {
-    let r = through(-12.0, 0.5, 1.0, 0.0, 2);
+    let r = through(-20.0, 0.5, 1.0, 0.0, 2);
     assert_eq!((r.discard.packets, r.chase.packets, r.ir.packets), (0, 0, 0));
 }
 

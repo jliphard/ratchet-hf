@@ -60,6 +60,7 @@ struct Args {
     sound_read: Option<String>,
     tone: bool,
     tone_read: Option<String>,
+    tone_swapped: bool,
     record: Option<String>,
     replay: Option<String>,
     audio_in: Option<String>,
@@ -92,9 +93,9 @@ fn usage() -> ! {
          \x20                    that calls. Sends a known file each way, checks what\n\
          \x20                    arrives, and keeps a log and a recording in a new folder\n\
          --sound              send a sounding: with --mycall and the audio and keying\n\
-         \x20                    options, nothing else. Identifies, sends four known\n\
-         \x20                    packets at four speeds with the repeats each way of\n\
-         \x20                    repeating would send, identifies again: 70 seconds,\n\
+         \x20                    options, nothing else. Identifies, sends six known\n\
+         \x20                    packets at six speeds with the repeats each way of\n\
+         \x20                    repeating would send, identifies again: 104 seconds,\n\
          \x20                    one way, nothing answers. Stay at the radio\n\
          --sound-read FILE    read a recording of a sounding, a WAV file from any\n\
          \x20                    receiver: says which packets got through and what each\n\
@@ -103,6 +104,8 @@ fn usage() -> ! {
          \x20                    identifications: with --mycall and the audio and keying\n\
          \x20                    options. A distant receiver can find it some 25 dB\n\
          \x20                    below what data needs. With --sound, the tone goes first\n\
+         --tone-swapped       as --tone with the higher note first, for watching the\n\
+         \x20                    radio's power meter: no reader finds it\n\
          --tone-read FILE     read a recording of that tone: whether it was heard, how\n\
          \x20                    strong, how far off frequency, how fast the path fades,\n\
          \x20                    and what data could be read there. With --sound-read,\n\
@@ -169,6 +172,7 @@ fn parse() -> Args {
         sound_read: None,
         tone: false,
         tone_read: None,
+        tone_swapped: false,
         record: None,
         replay: None,
         audio_in: None,
@@ -231,6 +235,10 @@ fn parse() -> Args {
             "--sound" => a.sound = true,
             "--sound-read" => a.sound_read = Some(val()),
             "--tone" => a.tone = true,
+            "--tone-swapped" => {
+                a.tone = true;
+                a.tone_swapped = true;
+            }
             "--tone-read" => a.tone_read = Some(val()),
             _ => usage(),
         }
@@ -696,7 +704,7 @@ fn run_sound(a: &Args) -> std::io::Result<()> {
     // The tone first, if asked for, then the sounding, if asked for.
     let (mut wave, mut spans, mut lines): (Vec<f32>, Vec<(usize, usize)>, Vec<String>) = (Vec::new(), Vec::new(), Vec::new());
     if a.tone {
-        (wave, spans) = tone::transmit(&my);
+        (wave, spans) = tone::transmit_notes(&my, a.tone_swapped);
         lines = vec![
             format!("identification, {my}"),
             format!("tone, {:.0} seconds at {:.0} Hz and {:.0} seconds at {:.0} Hz", tone::NOTE_LEN as f32 / FS as f32, tone::NOTES_HZ[0], tone::NOTE_LEN as f32 / FS as f32, tone::NOTES_HZ[1]),
@@ -850,8 +858,16 @@ fn sound_read(path: &str) -> std::io::Result<()> {
     println!("What was heard of each transmission (signal-to-noise ratio in dB, in 3 kHz; -- is not heard):");
     println!("level  needs    first  top-up 1  top-up 2  repeat");
     for s in &r.slots {
-        let cell = |i: usize| if s.parts[i].found { format!("{:5.1}", s.parts[i].snr_db) } else { "   --".to_string() };
-        println!("{:4}  {:5.1}    {}     {}     {}   {}", s.level, ratchet_core::frame::THRESHOLDS[s.level], cell(0), cell(1), cell(2), cell(3));
+        let cell = |i: usize| match &s.parts[i] {
+            p if p.found => format!("{:5.1}{}", p.snr_db, if p.placed { '*' } else { ' ' }),
+            _ => "   -- ".to_string(),
+        };
+        println!("{:4}  {:5.1}    {}    {}    {}  {}", s.level, ratchet_core::frame::THRESHOLDS[s.level], cell(0), cell(1), cell(2), cell(3));
+    }
+    if r.slots.iter().any(|s| s.parts.iter().any(|p| p.placed)) {
+        println!("* not read by its own preamble and header: {} preambles fell where the schedule has one, which", r.on_schedule);
+        println!("  placed the rest, and this one's header agreed with the one expected there. A station in a");
+        println!("  session knows as much: when the next transmission is due and what its header should say.");
     }
     println!();
     println!("Whether each packet decoded:");
@@ -861,9 +877,14 @@ fn sound_read(path: &str) -> std::io::Result<()> {
         println!("{:4}  {:5}      {}           {}              {}              {}                {}", s.level, s.bytes, yn(s.first), yn(s.ir1), yn(s.ir2), yn(s.again), yn(s.chase));
     }
     println!();
-    println!("What each way of repeating would have delivered of these four packets:");
+    if r.sounded < sound::LEVELS.len() {
+        println!("Nothing of levels 0 and 1 was found: a sounding from before they were added, which had");
+        println!("four packets. They are left out of what follows.");
+        println!();
+    }
+    println!("What each way of repeating would have delivered of these {} packets:", r.sounded);
     for (name, t) in [("discard and resend", r.discard), ("Chase combining", r.chase), ("incremental redundancy", r.ir)] {
-        println!("  {name:24} {} of 4 packets, {:4} bytes in {:5.1} s of air time: {:4.0} bit/s", t.packets, t.bytes, t.seconds, t.bit_rate());
+        println!("  {name:24} {} of {} packets, {:4} bytes in {:5.1} s of air time: {:4.0} bit/s", t.packets, r.sounded, t.bytes, t.seconds, t.bit_rate());
     }
     println!();
     println!("Discard and Chase were allowed one repeat of each packet, incremental redundancy two");

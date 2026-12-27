@@ -236,3 +236,50 @@ fn a_strong_tone_in_the_band_costs_only_its_carriers() {
     assert!(got == data, "{} of {} bytes in {:.0} s", got.len(), data.len(), a.seconds());
     assert!(a.seconds() < 60.0, "took {:.0} s", a.seconds());
 }
+
+/// A file through a steady path at `snr_db`, starting at the slowest level.
+/// Returns what was sent, what arrived, the seconds it took, and how many
+/// headers the receiver took for one that was due.
+fn weak_transfer(mode: Mode, snr_db: f32, bytes: usize, limit: f64) -> (Vec<u8>, Vec<u8>, f64, u64) {
+    let mut r = Rng::new(43);
+    let data: Vec<u8> = (0..bytes).map(|_| r.next_u64() as u8).collect();
+    let cfg = |role| Config { role, mode, margin_db: 0.0, start_level: 0, policy: Policy::Fixed, calls: None };
+    let (mut a, mut b) = (Station::new(cfg(Role::Send)), Station::new(cfg(Role::Recv)));
+    a.push_data(&data);
+    a.close_input();
+    let mut to_a = Watterson::new(snr_db, 0.0, 1.0, 8, 100);
+    let mut to_b = Watterson::new(snr_db, 0.0, 1.0, 8, 200);
+    let (mut tx_a, mut tx_b) = (vec![0f32; BLOCK], vec![0f32; BLOCK]);
+    let (mut rx_a, mut rx_b) = (vec![0f32; BLOCK], vec![0f32; BLOCK]);
+    let mut got = Vec::new();
+    while !a.finished() && a.seconds() < limit {
+        to_a.process(&tx_b, &mut rx_a);
+        to_b.process(&tx_a, &mut rx_b);
+        a.process(&rx_a, &mut tx_a);
+        b.process(&rx_b, &mut tx_b);
+        got.extend(b.take_data());
+    }
+    (data, got, a.seconds(), b.stats.expected)
+}
+
+#[test]
+fn a_header_that_was_due_is_taken_where_it_cannot_be_read() {
+    // At -15 dB a header is read alone about one time in three. Before the
+    // receiver asked whether it was one of the few that could come next,
+    // nothing got through here at all.
+    for mode in [Mode::Chase, Mode::Ir] {
+        let (data, got, secs, expected) = weak_transfer(mode, -15.0, 300, 900.0);
+        assert_eq!(got, data, "{mode:?}");
+        assert!(secs < 600.0, "{mode:?} took {secs:.0} s");
+        assert!(expected >= 5, "{mode:?}: only {expected} headers taken as due");
+    }
+}
+
+#[test]
+fn the_slowest_level_keeps_adding_past_what_a_header_counts() {
+    // At -16.5 dB a packet at the slowest level can need more transmissions
+    // added together than a header counts, which is eight. The rest go out
+    // as the eighth again, and the receiver adds them like any other.
+    let (data, got, _, _) = weak_transfer(Mode::Chase, -16.5, 100, 1200.0);
+    assert_eq!(got, data);
+}

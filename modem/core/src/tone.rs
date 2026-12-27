@@ -62,6 +62,16 @@ fn id_frame(my_call: &str) -> Vec<f32> {
 /// Identification, tone, identification: the audio, and the span of samples
 /// each of the three transmissions occupies.
 pub fn transmit(my_call: &str) -> (Vec<f32>, Vec<(usize, usize)>) {
+    transmit_notes(my_call, false)
+}
+
+/// As `transmit`, with the higher note first if `swapped`. No reader finds a
+/// swapped tone. It is for watching a transmitter's power meter: a radio
+/// whose reading falls from the first note to the second either way round is
+/// losing power as it stays keyed, and one whose reading follows the note is
+/// weaker at that note's frequency.
+pub fn transmit_notes(my_call: &str, swapped: bool) -> (Vec<f32>, Vec<(usize, usize)>) {
+    let notes = if swapped { [NOTES_HZ[1], NOTES_HZ[0]] } else { NOTES_HZ };
     let id = id_frame(my_call);
     // One note runs into the next without a break in phase, so the step
     // between them makes no click.
@@ -70,7 +80,7 @@ pub fn transmit(my_call: &str) -> (Vec<f32>, Vec<(usize, usize)>) {
         .map(|n| {
             let edge = n.min(TONE_LEN - 1 - n);
             let shape = if edge < RAMP { 0.5 - 0.5 * (std::f32::consts::PI * edge as f32 / RAMP as f32).cos() } else { 1.0 };
-            phase = (phase + 2.0 * std::f32::consts::PI * NOTES_HZ[n / NOTE_LEN] / FS as f32) % (2.0 * std::f32::consts::PI);
+            phase = (phase + 2.0 * std::f32::consts::PI * notes[n / NOTE_LEN] / FS as f32) % (2.0 * std::f32::consts::PI);
             TONE_AMP * shape * phase.sin()
         })
         .collect();
