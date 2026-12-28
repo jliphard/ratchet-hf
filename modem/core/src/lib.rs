@@ -5,7 +5,8 @@
 //! checksums), `ofdm` (the data waveform), `sync` (chirp preambles), `ack`
 //! (acknowledgement bursts), `frame` (headers, packets, speed levels),
 //! `channel` (the two-path fading model), `link` (the station logic),
-//! `sound` (a one-way sequence of known frames, and the reading of it) and
+//! `sound` (a one-way sequence of known frames, and the reading of it),
+//! `fountain` (a message as pieces, any sufficient set of which rebuilds it) and
 //! `resample` (conversion to and from a sound card's sample rate).
 
 // Style lints left off on purpose: the plain forms compile on older toolchains.
@@ -21,6 +22,7 @@ pub mod channel;
 pub mod cplx;
 pub mod fec;
 pub mod fft;
+pub mod fountain;
 pub mod frame;
 pub mod link;
 pub mod ofdm;

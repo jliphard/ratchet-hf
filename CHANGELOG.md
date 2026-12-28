@@ -19,6 +19,13 @@ All notable changes to Ratchet are recorded here. The project was called Braza u
 - To be considered, and simulated before anything is built: on a slowly fading path, wait before sending a top-up, or send something else first. A station already sees how the signal moves from one transmission to the next.
 - These are 16 to 24 simulated soundings a row and 10 real ones. A difference of a few packets is within what chance gives.
 
+### A message as pieces (experimental, first part)
+
+- A new module, `fountain`, turns a message into numbered pieces of which any sufficient set rebuilds it. The first pieces are the message's own blocks; later ones are combinations of all of them, with multipliers that follow from the message's identifier and the piece number, so sender and receiver share nothing else. A message's identifier is the first 8 bytes of the SHA-256 of its contents, and each piece carries a 14-byte label: identifier, message length, piece number.
+- The code is a dense random linear code over bytes. In 1,000 trials on messages of 1 to 59 pieces, picked at random from three times as many, every message was rebuilt from one piece more than its blocks.
+- Why: a one-way sender cannot know what a receiver holds. In simulation on a slowly fading path, a message 50 packets long needed 80 to 105 packets sent this way, where sending its blocks in rotation needed 224 to 306, and two receivers pooling what they held needed 59 to 68. One simulated hour a case.
+- Nothing sends or reads pieces yet. That is the next part.
+
 ### Pat
 
 - Pat's Ratchet transport, built on Tincan's Go client, was merged into Pat's development branch on 27 December 2026 ([la5nta/pat#594](https://github.com/la5nta/pat/pull/594)). It is not in a Pat release yet, and has carried messages between simulated modems only.
