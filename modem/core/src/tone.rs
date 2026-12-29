@@ -107,8 +107,9 @@ pub const STEP_LEN: usize = 5 * FS / 2;
 pub const WIDE_HZ: [f32; 8] = [300.0, 500.0, 1000.0, 1500.0, 2000.0, 2500.0, 3000.0, 3500.0];
 
 /// How much weaker than it was made a note of `hz` leaves for the sound card,
-/// as a factor: the conversion from the modem's 8 kHz loses some of the high
-/// notes, 0.5 dB at 2 kHz and 4 dB at 3.5 kHz. It is the same at any card rate.
+/// as a factor, measured through the conversion from the modem's 8 kHz. That
+/// conversion is level to within 0.3 dB as far as 3.6 kHz; this allows for
+/// what is left.
 pub fn card_gain(hz: f32) -> f32 {
     let n = 4000;
     let x: Vec<f32> = (0..n).map(|i| (2.0 * std::f32::consts::PI * hz * i as f32 / FS as f32).sin()).collect();

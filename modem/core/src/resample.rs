@@ -95,6 +95,38 @@ impl Interp {
     }
 }
 
+/// What the cubic interpolator takes from the high notes when it works from
+/// 8 kHz, put back beforehand. Between samples a cubic curve falls short of a
+/// fast sine: 0.5 dB at 2 kHz, 1.2 dB at 2.5 kHz, 4 dB at 3.5 kHz, at any
+/// card rate. Uncorrected, every transmission's upper carriers went out
+/// weak. These are the taps, from the middle outwards, of a symmetric filter
+/// at 8 kHz fitted by least squares to the inverse of the interpolator's
+/// response: within 0.02 dB of level to 2.7 kHz and 0.3 dB to 3.6 kHz.
+/// (Going down needs none: there the interpolator works from the card's
+/// rate, where the modem's band is far below half the sample rate.)
+const LIFT: [f32; 6] = [1.18164, -0.140095, 0.067717, -0.025845, 0.009783, -0.002751];
+
+struct Lift {
+    hist: VecDeque<f32>,
+}
+
+impl Lift {
+    fn new() -> Lift {
+        Lift { hist: VecDeque::from(vec![0.0; 2 * LIFT.len() - 1]) }
+    }
+
+    fn push(&mut self, x: f32) -> f32 {
+        self.hist.pop_front();
+        self.hist.push_back(x);
+        let mid = LIFT.len() - 1;
+        let mut acc = LIFT[0] * self.hist[mid];
+        for k in 1..LIFT.len() {
+            acc += LIFT[k] * (self.hist[mid - k] + self.hist[mid + k]);
+        }
+        acc
+    }
+}
+
 /// Sound-card rate down to 8 kHz.
 pub struct Down {
     lp: Lowpass,
@@ -118,6 +150,7 @@ impl Down {
 
 /// 8 kHz up to the sound-card rate.
 pub struct Up {
+    lift: Lift,
     rs: Interp,
     lp: Lowpass,
     tmp: Vec<f32>,
@@ -126,6 +159,7 @@ pub struct Up {
 impl Up {
     pub fn new(device_rate: f64) -> Up {
         Up {
+            lift: Lift::new(),
             rs: Interp::new(crate::FS as f64, device_rate),
             lp: Lowpass::new(device_rate),
             tmp: Vec::new(),
@@ -134,7 +168,7 @@ impl Up {
     pub fn push(&mut self, x: &[f32], out: &mut Vec<f32>) {
         for &v in x {
             self.tmp.clear();
-            self.rs.push(v, &mut self.tmp);
+            self.rs.push(self.lift.push(v), &mut self.tmp);
             for &u in &self.tmp {
                 out.push(self.lp.push(u));
             }
@@ -168,9 +202,35 @@ mod tests {
                 assert!((y.len() as i64 - x.len() as i64).abs() < 400);
                 let level = rms(&y[4000..12_000]) / rms(&x[4000..12_000]);
                 assert!(
-                    (0.7..1.05).contains(&level),
+                    (0.97..1.03).contains(&level),
                     "{rate} Hz card, {hz} Hz tone: level {level}"
                 );
+            }
+        }
+    }
+
+    /// The strength of `hz` in `y`, sampled at `rate`: 1 for a full-size sine.
+    fn level_of(y: &[f32], rate: f64, hz: f64) -> f64 {
+        let part = &y[y.len() / 4..3 * y.len() / 4];
+        let (mut re, mut im) = (0f64, 0f64);
+        for (n, v) in part.iter().enumerate() {
+            let a = 2.0 * std::f64::consts::PI * hz * n as f64 / rate;
+            re += *v as f64 * a.cos();
+            im += *v as f64 * a.sin();
+        }
+        2.0 * (re * re + im * im).sqrt() / part.len() as f64
+    }
+
+    #[test]
+    fn what_is_sent_leaves_level_across_the_band() {
+        // The interpolator alone loses 1.2 dB at 2.5 kHz and 4 dB at 3.5 kHz.
+        for rate in [44_100.0, 48_000.0, 96_000.0] {
+            for hz in [300.0, 600.0, 1100.0, 1500.0, 1900.0, 2400.0, 2700.0, 3000.0, 3500.0] {
+                let mut y = Vec::new();
+                Up::new(rate).push(&tone(8000.0, hz, 16_000), &mut y);
+                let db = 20.0 * level_of(&y, rate, hz).log10();
+                let allow = if hz <= 2700.0 { 0.05 } else { 0.35 };
+                assert!(db.abs() < allow, "{rate} Hz card, {hz} Hz: {db:+.2} dB");
             }
         }
     }

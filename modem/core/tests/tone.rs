@@ -109,10 +109,10 @@ fn the_steps_are_five_notes_and_an_identification() {
     use ratchet_core::tone::{card_gain, transmit_steps, STEPS_HZ, TONE_AMP, WIDE_HZ};
     let fs = ratchet_core::FS;
     // What the conversion to a sound card's rate takes from a note, which the
-    // notes are made up for: nothing at the bottom, about 4 dB at 3.5 kHz.
+    // notes are made up for: next to nothing, now that it is level.
     assert!((card_gain(300.0) - 1.0).abs() < 0.01);
     let top = 20.0 * card_gain(3500.0).log10();
-    assert!((-4.5..-3.5).contains(&top), "{top} dB at 3.5 kHz");
+    assert!(top.abs() < 0.35, "{top} dB at 3.5 kHz, where it was -4 dB before the conversion was put right");
     let (wide, wide_spans) = transmit_steps("W6AAA", &WIDE_HZ);
     assert_eq!(wide_spans.len(), WIDE_HZ.len() + 1);
     assert!(wide.iter().all(|v| v.abs() < 0.9), "no note is made so strong that it clips");
