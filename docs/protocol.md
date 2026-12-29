@@ -416,6 +416,28 @@ A receiver in or out of a session makes nothing of the notes: there is no preamb
 
 Two notes, where one would carry the same power, because steady carriers are common on the bands and most sit near the middle of the audio. A reader should require both notes at the same shift from where they were sent, each absent while the other lasts and both absent before and after.
 
+### 14.9 A message as pieces (experimental)
+
+This section describes something under trial. It may change without notice, and a station that does not implement it loses nothing.
+
+A station that sends one way cannot know who is listening or what they hold. So it does not send the message's bytes in order. It sends pieces, any sufficient set of which rebuilds the message, in whatever order and over however many transmissions, bands or days they arrive, and at however many receivers.
+
+The identifier of a message is the first 8 bytes of the SHA-256 of its contents.
+
+Pieces. At level L a piece holds P = (the bytes a packet at L carries, section 11) − 14 bytes. The message is cut into k = ⌈length / P⌉ blocks of P bytes, the last filled with zeros. Piece number n, for n < k, is block n. For n ≥ k it is the sum over all blocks of m[j] × block j, where the multipliers m[0] … m[k−1] are bytes from the generator of section 3: seed it with (the identifier read as a 64-bit number, most significant byte first) XOR (n × `0x9E3779B97F4A7C15` mod 2⁶⁴), then take outputs and use the 8 bytes of each, least significant first, until there are k. If every multiplier is zero, take the next k bytes instead. Sums and products are in the field of 256 elements with polynomial x⁸ + x⁴ + x³ + x² + 1 (`0x11D`), byte by byte: a sum is an exclusive-or.
+
+A packet's data is a label of 14 bytes and then the piece: the identifier (8 bytes), the message's length in bytes (3, most significant first) and the piece number (3, most significant first). The packet is otherwise as section 11 describes, with its offset field zero and its packet number the low 6 bits of the piece number.
+
+The header (section 10) carries the level, that packet number, transmission number 0, and `111` in its low three bits: the two mode bits both set, which no session uses, and the bit above them set, which a sounding leaves clear. Stations in a session and readers of a sounding therefore ignore these frames.
+
+The sequence is: an Id control frame; the pieces, each a full first transmission at its level, 0.6 s apart; an Id control frame. A further Id frame goes between pieces whenever 8 minutes have passed since the last. Every transmission is keyed and unkeyed like any other.
+
+A receiver that holds k pieces whose multipliers are independent solves for the blocks, and takes the result only if its SHA-256 gives the identifier. One piece more than k is nearly always enough. Pieces of one message at two levels differ in size and are not combined.
+
+Receivers that recorded the same transmission may add their soft values for a piece none of them could read, matching it by level, packet number and time. A wrong match fails the packet's checksum.
+
+This is a one-way transmission. Where the rules allow those only for stated purposes, the operator must see that a transmission is one of them.
+
 ## 15. Notes for receivers
 
 These describe the reference receiver. Other designs are free to differ.

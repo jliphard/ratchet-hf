@@ -9,6 +9,7 @@
     tools/sound-listen 7110 host:8073 other:8073  these receivers
     tools/sound-listen 7110 --tone                the tone only: who can hear this station at all?
     tools/sound-listen 7110 --both                the tone, then the sounding, in one recording
+    tools/sound-listen 14108 --tone --message FILE   experimental: a file sent one way as pieces, pooled
     tools/sound-listen 7110 --tone --transmit     and send it too, at the right moment (see below)
     tools/sound-listen --survey 9999              no sounding: record WWV and measure each receiver
 
@@ -159,6 +160,10 @@ def main():
     ap.add_argument("--survey", action="store_true", help="measure the receivers on WWV (freq 4999, 9999 or 14999) instead of reading a sounding")
     ap.add_argument("--tone", action="store_true", help="record and read the tone (ratchet-modem --tone) in place of a sounding")
     ap.add_argument("--both", action="store_true", help="record and read the tone and then the sounding (ratchet-modem --tone --sound)")
+    ap.add_argument("--message", metavar="FILE", help="experimental: send FILE one way as pieces (ratchet-modem --message), then pool every receiver's recording and say whether the message came out whole. With --tone, the tone goes first")
+    ap.add_argument("--level", type=int, default=1, help="with --message: the level its pieces are sent at (default 1)")
+    ap.add_argument("--pieces", type=int, default=None, help="with --message: how many pieces to send (default: twice what the message needs)")
+    ap.add_argument("--from", dest="first", type=int, default=0, help="with --message: the number of the first piece, to carry on an earlier run")
     ap.add_argument("--seconds", type=int, default=None, help="how long to record (default: the transmission and 24 s, or 20 for --survey)")
     ap.add_argument("--low", type=int, default=300, help="filter's lower edge in Hz (default 300)")
     ap.add_argument("--high", type=int, default=2700, help="filter's upper edge in Hz (default 2700)")
@@ -179,7 +184,21 @@ def main():
     receivers = [host_port(r) for r in (a.receivers or listed_receivers())]
     if not receivers:
         sys.exit("No receivers: name some, or add them to docs/receivers.md.")
-    if a.both:
+    if a.message:
+        if a.both or a.survey:
+            sys.exit("--message goes alone or with --tone.")
+        if not os.path.isfile(a.message):
+            sys.exit(f"{a.message}: no such file.")
+        flag_list = (["--tone"] if a.tone else []) + ["--message", a.message, "--level", str(a.level), "--from", str(a.first)] + (["--pieces", str(a.pieces)] if a.pieces else [])
+        flags = " ".join(flag_list)
+        # The modem knows how long that takes; it sends nothing when asked.
+        asked = subprocess.run([modem, *flag_list, "--mycall", "N0CALL", "--how-long"], capture_output=True, text=True)
+        if asked.returncode != 0 or not asked.stdout.strip():
+            sys.exit(f"{modem} would not plan that message. Is it built from this repository? It said:\n{asked.stdout}{asked.stderr}")
+        for line in asked.stdout.strip().splitlines()[:-1]:
+            print(line)
+        sent, reads = int(asked.stdout.strip().splitlines()[-1]), (("tone",) if a.tone else ())
+    elif a.both:
         sent, flags, reads = TONE + 2 + SOUNDING, "--tone --sound", ("tone", "sound")
     elif a.tone:
         sent, flags, reads = TONE, "--tone", ("tone",)
@@ -243,7 +262,7 @@ def main():
         if not a.survey:
             if a.transmit:
                 keying = ["--vox-tone", "100"] if a.rigctld == "none" else ["--rigctld", a.rigctld]
-                cmd = [modem, *flags.split(), "--mycall", user, "--audio-in", a.audio, "--audio-out", a.audio, *keying]
+                cmd = [modem, *(flag_list if a.message else flags.split()), "--mycall", user, "--audio-in", a.audio, "--audio-out", a.audio, *keying]
                 print(f"\n>>> transmitting: {' '.join(cmd)}\n", flush=True)
                 sender = subprocess.Popen(cmd)
             else:
@@ -271,6 +290,7 @@ def main():
             j["log"].close()
 
     print()
+    heard = []
     for j in jobs:
         where = f"{j['host']}:{j['port']}"
         if not j.get("ok") or not os.path.exists(j["wav"]):
@@ -285,6 +305,10 @@ def main():
             edge = "filter not measurable (no noise visible)" if m["edges"] is None else f"filter {m['edges'][0]} to {m['edges'][1]} Hz"
             print(f"{where:28} {m['rate']} samples/s, level {m['level']:.0f} dB, {err}, {edge}")
             continue
+        if a.message:
+            heard.append(j["wav"])
+            if not reads:
+                continue
         args = [modem]
         for what in reads:
             args += [f"--{what}-read", j["wav"]]
@@ -310,6 +334,22 @@ def main():
         print(f"{where:28} {lines[0]}")
         for line in lines[1:]:
             print(f"{'':28} {line}")
+    if a.message and heard:
+        # Every recording together: what one receiver missed another may hold.
+        got = os.path.join(a.out, f"MSG.{stamp}.received")
+        args = [modem, "--message-out", got]
+        for wav in heard:
+            args += ["--message-read", wav]
+        out = subprocess.run(args, capture_output=True, text=True).stdout
+        open(os.path.join(a.out, f"MSG.{stamp}.txt"), "w").write(out)
+        print()
+        print(out.rstrip())
+        if os.path.exists(got):
+            same = open(got, "rb").read() == open(a.message, "rb").read()
+            print(f"\nCompared with {a.message}: " + ("identical." if same else "DIFFERENT. That should be impossible: please report it."))
+        else:
+            print("\nNot complete. Send more with --from N, where N is one past the last piece sent, on any band or day,")
+            print("and read old and new recordings together: ratchet-modem --message-read FILE --message-read FILE ...")
     print(f"\nRecordings and full readings are in {a.out}")
 
 

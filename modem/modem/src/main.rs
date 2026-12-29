@@ -29,7 +29,7 @@ macro_rules! say {
 
 use ratchet_core::frame::{normalize_call, Mode, LEVELS};
 use ratchet_core::link::{Calls, Config, Policy, Role, Station};
-use ratchet_core::{sound, tone, BLOCK, FS};
+use ratchet_core::{fountain, message, sound, tone, BLOCK, FS};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -61,6 +61,13 @@ struct Args {
     tone: bool,
     tone_read: Option<String>,
     tone_swapped: bool,
+    message: Option<String>,
+    message_level: usize,
+    message_pieces: Option<usize>,
+    message_from: usize,
+    message_read: Vec<String>,
+    message_out: Option<String>,
+    how_long: bool,
     record: Option<String>,
     replay: Option<String>,
     audio_in: Option<String>,
@@ -97,6 +104,18 @@ fn usage() -> ! {
          \x20                    packets at six speeds with the repeats each way of\n\
          \x20                    repeating would send, identifies again: 104 seconds,\n\
          \x20                    one way, nothing answers. Stay at the radio\n\
+         --message FILE       experimental: send FILE one way as pieces, any sufficient\n\
+         \x20                    set of which rebuilds it: with --mycall and the audio and\n\
+         \x20                    keying options, alone or after --tone. Nothing answers\n\
+         --level N            the level those pieces are sent at, 0 to {} (default 1)\n\
+         --pieces M           how many to send (default: twice what the message needs)\n\
+         --from N             the number of the first, to carry on an earlier run\n\
+         --how-long           with --tone, --sound or --message: print how many seconds\n\
+         \x20                    it would take, and send nothing\n\
+         --message-read FILE  read a recording of such a message. Give it once for each\n\
+         \x20                    recording, from any receivers and any runs: what they\n\
+         \x20                    hold is pooled, and a message that comes out whole is\n\
+         \x20                    written to --message-out FILE, or message-ID.bin\n\
          --sound-read FILE    read a recording of a sounding, a WAV file from any\n\
          \x20                    receiver: says which packets got through and what each\n\
          \x20                    way of repeating would have delivered\n\
@@ -145,6 +164,7 @@ fn usage() -> ! {
          --station N          which end of the channel simulator to be, 0 or 1\n\
          \x20                    (default 0 for send, 1 for recv)\n\
          --quiet              print the summary only",
+        LEVELS.len() - 1,
         LEVELS.len() - 1
     );
     std::process::exit(2)
@@ -173,6 +193,13 @@ fn parse() -> Args {
         tone: false,
         tone_read: None,
         tone_swapped: false,
+        message: None,
+        message_level: 1,
+        message_pieces: None,
+        message_from: 0,
+        message_read: Vec::new(),
+        message_out: None,
+        how_long: false,
         record: None,
         replay: None,
         audio_in: None,
@@ -240,6 +267,13 @@ fn parse() -> Args {
                 a.tone_swapped = true;
             }
             "--tone-read" => a.tone_read = Some(val()),
+            "--message" => a.message = Some(val()),
+            "--level" => a.message_level = val().parse().ok().filter(|l| *l < LEVELS.len()).unwrap_or_else(|| usage()),
+            "--pieces" => a.message_pieces = Some(val().parse().ok().filter(|n| *n >= 1 && *n <= 2000).unwrap_or_else(|| usage())),
+            "--from" => a.message_from = val().parse().ok().filter(|n| *n <= fountain::MAX - 2000).unwrap_or_else(|| usage()),
+            "--message-read" => a.message_read.push(val()),
+            "--message-out" => a.message_out = Some(val()),
+            "--how-long" => a.how_long = true,
             _ => usage(),
         }
     }
@@ -258,13 +292,15 @@ fn parse() -> Args {
         }
         return a;
     }
-    if a.sound || a.tone || a.sound_read.is_some() || a.tone_read.is_some() {
-        // None of these is a station in the usual sense: two only send a
-        // fixed sequence, two only read a file.
+    if a.sound || a.tone || a.message.is_some() || a.sound_read.is_some() || a.tone_read.is_some() || !a.message_read.is_empty() {
+        // None of these is a station in the usual sense: some only send,
+        // one way, and the others only read files.
         let other = role.is_some() || a.call.is_some() || a.send.is_some() || a.text.is_some() || a.recv.is_some() || a.record.is_some() || a.replay.is_some() || a.data_port.is_some() || a.test;
-        let sends = a.sound || a.tone;
-        let reads = a.sound_read.is_some() || a.tone_read.is_some();
-        if other || (sends && reads) || (sends && a.mycall.is_none()) {
+        let sends = a.sound || a.tone || a.message.is_some();
+        let reads = a.sound_read.is_some() || a.tone_read.is_some() || !a.message_read.is_empty();
+        // A message goes alone or after a tone; its recordings are read alone.
+        let mixed = (a.message.is_some() && a.sound) || (!a.message_read.is_empty() && (a.sound_read.is_some() || a.tone_read.is_some()));
+        if other || mixed || (sends && reads) || (sends && a.mycall.is_none()) {
             usage();
         }
         if a.station == 255 {
@@ -723,11 +759,42 @@ fn run_sound(a: &Args) -> std::io::Result<()> {
             ),
         }));
     }
-    let name = match (a.tone, a.sound) {
-        (true, true) => "tone and sounding",
-        (true, false) => "tone",
+    if let Some(path) = &a.message {
+        let bytes = std::fs::read(path)?;
+        let level = a.message_level;
+        let k = fountain::blocks(bytes.len(), message::piece_size(level));
+        // Twice what the message needs, unless told: enough where half is lost.
+        let count = a.message_pieces.unwrap_or(2 * k + 2);
+        let plan = message::transmit(&my, &bytes, level, a.message_from, count)
+            .ok_or_else(|| std::io::Error::other(format!("{path}: a message must hold 1 to {} bytes", fountain::MAX)))?;
+        say!(
+            "message {}: {} bytes in {} pieces of {} bytes at level {}; sending pieces {} to {}",
+            hex(&plan.id),
+            bytes.len(),
+            plan.k,
+            message::piece_size(level),
+            level,
+            a.message_from,
+            a.message_from + count - 1
+        );
+        let at = if wave.is_empty() { 0 } else { wave.len() + 2 * FS };
+        wave.resize(at, 0.0);
+        wave.extend(plan.wave);
+        spans.extend(plan.spans.iter().map(|&(b, e)| (at + b, at + e)));
+        lines.extend(plan.lines);
+    }
+    let name = match (a.tone, a.sound, a.message.is_some()) {
+        (true, true, _) => "tone and sounding",
+        (true, false, true) => "tone and message",
+        (true, false, false) => "tone",
+        (false, false, true) => "message",
         _ => "sounding",
     };
+    if a.how_long {
+        // For a program that must know how long to record: seconds, and nothing sent.
+        println!("{:.0}", (wave.len() as f32 / FS as f32).ceil());
+        return Ok(());
+    }
     let (mut ptt, key_lead) = open_ptt(a)?;
     let mut io = open_io(a)?;
     // Half a second of quiet first, or the key lead if that is longer.
@@ -768,12 +835,67 @@ fn run_sound(a: &Args) -> std::io::Result<()> {
     }
     say!(
         "sound: done. A recording of this from any receiver can be read with {}.",
-        match (a.tone, a.sound) {
-            (true, true) => "--tone-read and --sound-read",
-            (true, false) => "--tone-read",
+        match (a.tone, a.sound, a.message.is_some()) {
+            (true, true, _) => "--tone-read and --sound-read",
+            (true, false, true) => "--tone-read, and with --message-read beside any other receiver's",
+            (true, false, false) => "--tone-read",
+            (false, false, true) => "--message-read, beside any other receiver's",
             _ => "--sound-read",
         }
     );
+    Ok(())
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|v| format!("{v:02x}")).collect()
+}
+
+/// Reads recordings of a message sent as pieces, pools what they hold, and
+/// writes each message that comes out whole.
+fn message_read(paths: &[String], out: Option<&str>) -> std::io::Result<()> {
+    println!("ratchet-modem {}: {} recording(s) read for pieces of a message", env!("CARGO_PKG_VERSION"), paths.len());
+    let mut pool = message::Pool::new();
+    let mut all = Vec::new();
+    println!("pieces read    new   station      recording");
+    for path in paths {
+        let bytes = std::fs::read(path)?;
+        let samples = wav_samples(&bytes).map_err(|why| std::io::Error::other(format!("{path}: {why}")))?;
+        let heard = message::read(&samples);
+        let new = pool.add_all(&heard);
+        let call = if heard.calls.is_empty() { "-".to_string() } else { heard.calls.join(",") };
+        println!("{:4} of {:4}   {:4}   {:<10}   {}", heard.pieces.len(), heard.headers, new, call, path);
+        all.push(heard);
+    }
+    println!("(read, of those whose header was read; new: pieces no earlier recording in this list had given)");
+    if all.len() > 1 {
+        // Pieces no one recording could read, from the recordings added together.
+        let refs: Vec<&message::Heard> = all.iter().collect();
+        let added = message::together(&refs);
+        let new = added.iter().filter(|p| pool.add(p) == fountain::Added::New).count();
+        println!("{} piece(s) read by no one recording came out of the recordings added together, {} of them new.", added.len(), new);
+    }
+    let messages = pool.messages();
+    if messages.is_empty() {
+        println!();
+        println!("No piece of a message was read from these recordings.");
+        return Ok(());
+    }
+    for (id, held, k, whole) in &messages {
+        println!();
+        match whole {
+            Some(bytes) => {
+                let name = match (out, messages.len()) {
+                    (Some(name), 1) => name.to_string(),
+                    _ => format!("message-{}.bin", hex(id)),
+                };
+                std::fs::write(&name, bytes)?;
+                println!("message {}: COMPLETE, {} bytes from {} pieces, written to {}", hex(id), bytes.len(), k, name);
+                println!("Its contents give its identifier, so it is the message that was sent.");
+            }
+            None if held == k => println!("message {}: {} pieces held, but they do not give the message. One was wrong.", hex(id), k),
+            None => println!("message {}: {} of {} pieces held, {} more needed. Any pieces will do.", hex(id), held, k, k - held),
+        }
+    }
     Ok(())
 }
 
@@ -909,7 +1031,10 @@ fn main() -> std::io::Result<()> {
         }
         return Ok(());
     }
-    if a.sound || a.tone {
+    if !a.message_read.is_empty() {
+        return message_read(&a.message_read, a.message_out.as_deref());
+    }
+    if a.sound || a.tone || a.message.is_some() {
         return run_sound(&a);
     }
     let test_dir = if a.test { Some(prepare_test(&mut a)?) } else { None };

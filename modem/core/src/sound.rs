@@ -270,7 +270,7 @@ pub struct Report {
 
 /// Every place in `s` where a rising preamble starts, as the live receiver
 /// would find them.
-fn preambles(s: &[f32]) -> Vec<usize> {
+pub(crate) fn preambles(s: &[f32]) -> Vec<usize> {
     const PEAK_SEARCH: usize = 48;
     let det = Detector::new(true);
     let mut out = Vec::new();

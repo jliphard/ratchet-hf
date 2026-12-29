@@ -6,7 +6,8 @@
 //! (acknowledgement bursts), `frame` (headers, packets, speed levels),
 //! `channel` (the two-path fading model), `link` (the station logic),
 //! `sound` (a one-way sequence of known frames, and the reading of it),
-//! `fountain` (a message as pieces, any sufficient set of which rebuilds it) and
+//! `fountain` (a message as pieces, any sufficient set of which rebuilds it),
+//! `message` (such a message sent one way, and the reading of it) and
 //! `resample` (conversion to and from a sound card's sample rate).
 
 // Style lints left off on purpose: the plain forms compile on older toolchains.
@@ -25,6 +26,7 @@ pub mod fft;
 pub mod fountain;
 pub mod frame;
 pub mod link;
+pub mod message;
 pub mod ofdm;
 pub mod resample;
 pub mod rng;

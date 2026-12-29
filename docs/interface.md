@@ -169,6 +169,13 @@ Call signs must already be in the form `frame::normalize_call` returns when give
 | `--tone` | neither | Send the tone: an identification, a steady tone for ten seconds (five at 1100 Hz, five at 1900 Hz), an identification. With `--mycall` and the audio and keying options, like `--sound`. A distant receiver can find it some 30 dB below where data can be read. With `--sound` as well, the tone goes first and the sounding follows: two minutes. | off |
 | `--tone-swapped` | neither | As `--tone` with the 1900 Hz note first. For watching the radio's power meter: if the second note reads lower either way round, the radio loses power while it stays keyed; if the reading follows the note, it is weaker at that frequency. No reader finds a swapped tone. | off |
 | `--tone-read FILE` | neither | Read a recording of the tone, a WAV file as `--replay` accepts: whether it was heard, its strength against the noise, how far off frequency it sat, how much the path spread it, and which of a sounding's packets could be read at that strength. With `--sound-read` as well, both are read from the one recording. | off |
+| `--message FILE` | neither | Experimental. Send FILE one way as pieces, any sufficient set of which rebuilds it ([protocol](protocol.md), section 14.9): with `--mycall` and the audio and keying options, alone or after `--tone`. Nothing answers. | off |
+| `--level N` | neither | With `--message`: the level its pieces are sent at, 0 to 10. A piece carries 14 bytes fewer than a packet at that level. | 1 |
+| `--pieces M` | neither | With `--message`: how many pieces to send, 1 to 2000. | twice what the message needs, and 2 |
+| `--from N` | neither | With `--message`: the number of the first piece sent. To add to an earlier run, give one more than its last. | 0 |
+| `--how-long` | neither | With `--tone`, `--sound` or `--message`: print on the last line how many seconds the transmission would take, and send nothing. | off |
+| `--message-read FILE` | neither | Read a recording of such a message, a WAV file as `--replay` accepts. Give the option once for each recording, from any receivers and any runs. Pieces are pooled by message; pieces no one recording could read are tried with the recordings added together; and each message that comes out whole is written to a file. | none |
+| `--message-out FILE` | neither | With `--message-read`: where to write the message, when the recordings hold one. | `message-ID.bin` |
 | `--rigctld HOST:PORT` | both | Key the transmitter through rigctld (section 3.1). | off |
 | `--ptt-lead-ms MS`, `--ptt-tail-ms MS` | both | Keying ahead of the audio and holding after it, up to 1000 each. | 100, 100 |
 | `--vox-tone MS` | both | Tone before each transmission for a VOX-keyed radio, up to 500. | off |

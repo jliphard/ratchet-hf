@@ -24,7 +24,16 @@ All notable changes to Ratchet are recorded here. The project was called Braza u
 - A new module, `fountain`, turns a message into numbered pieces of which any sufficient set rebuilds it. The first pieces are the message's own blocks; later ones are combinations of all of them, with multipliers that follow from the message's identifier and the piece number, so sender and receiver share nothing else. A message's identifier is the first 8 bytes of the SHA-256 of its contents, and each piece carries a 14-byte label: identifier, message length, piece number.
 - The code is a dense random linear code over bytes. In 1,000 trials on messages of 1 to 59 pieces, picked at random from three times as many, every message was rebuilt from one piece more than its blocks.
 - Why: a one-way sender cannot know what a receiver holds. In simulation on a slowly fading path, a message 50 packets long needed 80 to 105 packets sent this way, where sending its blocks in rotation needed 224 to 306, and two receivers pooling what they held needed 59 to 68. One simulated hour a case.
-- Nothing sends or reads pieces yet. That is the next part.
+
+### Sending a message as pieces, and pooling what receivers heard (experimental)
+
+- `--message FILE` sends a file one way as pieces, alone or after `--tone`, at `--level N`, with `--pieces M` and `--from N` to say how many and where their numbering starts. It identifies at the start, at the end, and at least every eight minutes. A piece is told from every other frame by its header, which a 0.6.0 station ignores, in a session and when reading a sounding.
+- `--message-read FILE`, given once for each recording, pools what any number of recordings hold, from any receivers and any runs, and writes each message that comes out whole. A message is taken only if its contents give its identifier.
+- Pieces that no one recording could read are tried with the recordings' soft values added together. In simulation at -7.5 dB on a slow fade, of 30 pieces sent, two receivers read 6 each and 10 between them, and 9 more came out of the two recordings added.
+- Through the command line, in simulation at -6 dB: a 1,500-byte text needing 8 pieces was sent as exactly 8 to two receivers. One read 5 and the other 3, 6 between them; adding the recordings gave the other 2, and the text came back whole.
+- `tools/sound-listen FREQ --message FILE` does it in one command: records on every receiver, transmits with `--transmit`, pools every recording, and compares the result with the file sent. `--how-long` lets it ask the modem how long a transmission will take.
+- The format is in the protocol document, section 14.9, marked as under trial.
+- Not yet tried: any of this through a radio or on a real recording. `tools/sound-listen --message` has not been run at all; it needs receivers.
 
 ### Pat
 
