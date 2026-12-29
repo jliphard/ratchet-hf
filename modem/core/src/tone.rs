@@ -96,6 +96,61 @@ pub fn transmit_notes(my_call: &str, swapped: bool) -> (Vec<f32>, Vec<(usize, us
     (wave, spans)
 }
 
+/// Notes for measuring a transmitter across the band the modem uses: the
+/// two ends of it, the middle, and the tone's own two notes.
+pub const STEPS_HZ: [f32; 5] = [600.0, 1100.0, 1500.0, 1900.0, 2400.0];
+/// How long each lasts: time for a meter to settle and be read a few times.
+pub const STEP_LEN: usize = 5 * FS / 2;
+
+/// Notes for finding where a transmitter's filter ends: from below the
+/// modem's band to well above it. The modem's own audio stops short of 4 kHz.
+pub const WIDE_HZ: [f32; 8] = [300.0, 500.0, 1000.0, 1500.0, 2000.0, 2500.0, 3000.0, 3500.0];
+
+/// How much weaker than it was made a note of `hz` leaves for the sound card,
+/// as a factor: the conversion from the modem's 8 kHz loses some of the high
+/// notes, 0.5 dB at 2 kHz and 4 dB at 3.5 kHz. It is the same at any card rate.
+pub fn card_gain(hz: f32) -> f32 {
+    let n = 4000;
+    let x: Vec<f32> = (0..n).map(|i| (2.0 * std::f32::consts::PI * hz * i as f32 / FS as f32).sin()).collect();
+    let rate = 48000.0;
+    let mut y = Vec::new();
+    crate::resample::Up::new(rate).push(&x, &mut y);
+    let part = &y[y.len() / 4..3 * y.len() / 4];
+    let (mut re, mut im) = (0f64, 0f64);
+    for (i, v) in part.iter().enumerate() {
+        let a = 2.0 * std::f64::consts::PI * hz as f64 * i as f64 / rate;
+        re += *v as f64 * a.cos();
+        im += *v as f64 * a.sin();
+    }
+    (2.0 * (re * re + im * im).sqrt() / part.len() as f64) as f32
+}
+
+/// The notes of `notes` one after another, without a break, and then an
+/// identification. Each is made stronger by what the conversion to the sound
+/// card's rate will take from it, so that all leave the computer at the
+/// tone's strength. Nothing reads this: it is for a program that watches the
+/// radio's own power meter while each note lasts. The spans are those of the
+/// notes, in order, and of the identification.
+pub fn transmit_steps(my_call: &str, notes: &[f32]) -> (Vec<f32>, Vec<(usize, usize)>) {
+    let total = notes.len() * STEP_LEN;
+    let level: Vec<f32> = notes.iter().map(|&hz| TONE_AMP / card_gain(hz)).collect();
+    let mut phase = 0f32;
+    let mut wave: Vec<f32> = (0..total)
+        .map(|n| {
+            let edge = n.min(total - 1 - n);
+            let shape = if edge < RAMP { 0.5 - 0.5 * (std::f32::consts::PI * edge as f32 / RAMP as f32).cos() } else { 1.0 };
+            phase = (phase + 2.0 * std::f32::consts::PI * notes[n / STEP_LEN] / FS as f32) % (2.0 * std::f32::consts::PI);
+            level[n / STEP_LEN] * shape * phase.sin()
+        })
+        .collect();
+    let mut spans: Vec<(usize, usize)> = (0..notes.len()).map(|i| (i * STEP_LEN, (i + 1) * STEP_LEN)).collect();
+    wave.extend(std::iter::repeat_n(0f32, GAP));
+    let id = id_frame(my_call);
+    spans.push((wave.len(), wave.len() + id.len()));
+    wave.extend(id);
+    (wave, spans)
+}
+
 /// What a recording says of the tone.
 #[derive(Clone, Debug, Default)]
 pub struct Report {

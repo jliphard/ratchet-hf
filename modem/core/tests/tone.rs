@@ -103,3 +103,35 @@ fn a_receiver_far_off_frequency_still_finds_a_strong_tone_and_not_a_weak_one() {
     // Weak and far out is where chance pairs are: not claimed.
     assert!(tone(-25.0, 0.0, -146.5, 13).tone.is_none());
 }
+
+#[test]
+fn the_steps_are_five_notes_and_an_identification() {
+    use ratchet_core::tone::{card_gain, transmit_steps, STEPS_HZ, TONE_AMP, WIDE_HZ};
+    let fs = ratchet_core::FS;
+    // What the conversion to a sound card's rate takes from a note, which the
+    // notes are made up for: nothing at the bottom, about 4 dB at 3.5 kHz.
+    assert!((card_gain(300.0) - 1.0).abs() < 0.01);
+    let top = 20.0 * card_gain(3500.0).log10();
+    assert!((-4.5..-3.5).contains(&top), "{top} dB at 3.5 kHz");
+    let (wide, wide_spans) = transmit_steps("W6AAA", &WIDE_HZ);
+    assert_eq!(wide_spans.len(), WIDE_HZ.len() + 1);
+    assert!(wide.iter().all(|v| v.abs() < 0.9), "no note is made so strong that it clips");
+    assert!(wide.len() < 24 * fs, "{:.1} s", wide.len() as f32 / fs as f32);
+    let (wave, spans) = transmit_steps("W6AAA", &STEPS_HZ);
+    assert_eq!(spans.len(), STEPS_HZ.len() + 1);
+    assert!(spans.windows(2).take(STEPS_HZ.len() - 1).all(|w| w[0].1 == w[1].0), "the notes run on without a break");
+    assert_eq!(spans.last().unwrap().1, wave.len());
+    // Each note is where it should be, at the tone's strength.
+    for (i, hz) in STEPS_HZ.iter().enumerate() {
+        let part = &wave[spans[i].0 + fs / 2..spans[i].1 - fs / 2];
+        let (mut re, mut im) = (0f32, 0f32);
+        for (n, v) in part.iter().enumerate() {
+            let a = 2.0 * std::f32::consts::PI * hz * n as f32 / fs as f32;
+            re += v * a.cos();
+            im += v * a.sin();
+        }
+        let amp = 2.0 * (re * re + im * im).sqrt() / part.len() as f32;
+        assert!((amp * card_gain(*hz) - TONE_AMP).abs() < 0.01, "{hz} Hz: amplitude {amp}");
+    }
+    assert!(wave.len() < 16 * fs, "under a quarter of a minute: {:.1} s", wave.len() as f32 / fs as f32);
+}

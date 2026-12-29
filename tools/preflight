@@ -8,6 +8,9 @@
     tools/preflight 7113            check everything, and tune the radio to 7.113 MHz
     tools/preflight                 check everything, leave the frequency alone
     tools/preflight --check         look and report, change nothing
+    tools/preflight 7113 --tune     and have the radio's own antenna tuner tune there: it TRANSMITS a carrier
+    tools/preflight 7113 --transmit-test YOURCALL
+                                    and then TRANSMIT for about 15 seconds, to measure the transmitter
 
 It does what went wrong by hand, in the order it went wrong:
 
@@ -28,8 +31,28 @@ It does what went wrong by hand, in the order it went wrong:
  4. rigctld is started, keying the radio through the Digirig's control line,
     where ratchet-modem and tools/sound-listen --transmit look for it.
 
-Nothing here transmits. The radio's relay clicks once or twice as the serial
-port is opened; that is the control line settling and puts no power out.
+Nothing here transmits unless you ask for it with --tune or --transmit-test. The radio's
+relay clicks once or twice as the serial port is opened; that is the control
+line settling and puts no power out.
+
+--tune starts the TX-500MP's built-in antenna tuner, which sends a carrier for
+a few seconds while it finds a match, and waits for it to finish. An antenna
+left tuned for another frequency makes the radio cut its power, and nothing
+else here would show it. Use it whenever the frequency has changed.
+
+--transmit-test CALL does transmit, on the frequency the radio is on, so listen
+first and use a dummy load if you have one. It keys the radio, sends notes at
+600, 1100, 1500, 1900 and 2400 Hz and an identification, and reads the radio's
+own meters while each note lasts: the power at each note, which shows a
+transmit filter that is too narrow or an audio path that favours one end; the
+SWR meter; and the supply voltage, keyed and unkeyed, which shows a supply
+that sags. With --wide the notes run from 300 to 3500 Hz instead, to show where the
+transmit filter ends, and nothing is judged. The modem's own audio stops
+short of 4 kHz, so that is as high as it can look.
+
+The radio reports its meters in dots, 0 to 30. Power is compared
+between notes as if dots were proportional to watts, which has not been
+checked against a wattmeter.
 
 The numbers are the ones that gave a clean signal at full power on our own
 TX-500MP: Mac output -5 dB, input +8 dB, DIG gain 50. Another radio, cable or
@@ -48,6 +71,7 @@ import cmath
 import glob
 import math
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -253,12 +277,78 @@ class Radio:
         time.sleep(0.25)
         self.s.reset_input_buffer()
 
+    def key(self, on):
+        """Keys or unkeys the transmitter, as the Digirig does it: the RTS line."""
+        self.s.rts = bool(on)
+
     def close(self):
         try:
             self.s.rts = False
         except OSError:
             pass
         self.s.close()
+
+
+def volts(answer):
+    """The supply voltage from the radio's answer to VL, or None. The document
+    says four characters and not how they are laid out, so both are taken."""
+    if not answer:
+        return None
+    try:
+        v = float(answer)
+    except ValueError:
+        return None
+    while v > 40:
+        v /= 10
+    return v if v > 5 else None
+
+
+def transmit_test(radio, modem, audio, call, wide=False):
+    """Keys the radio, has the modem play its notes across the band, and reads
+    the radio's meters while each lasts. Returns the lines to report and
+    whether anything was wrong; the radio is unkeyed whatever happens."""
+    notes, swr, keyed_v = {}, None, None
+    idle_v = volts(radio.ask("VL;"))
+    was = radio.ask("RM;")                      # which meter the display shows now
+    proc = None
+    try:
+        radio.key(True)
+        proc = subprocess.Popen([modem, "--steps-wide" if wide else "--steps", "--mycall", call, "--audio-in", audio, "--audio-out", audio],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        started = time.time()
+        for line in proc.stderr:
+            if time.time() - started > 28:      # never keyed for half a minute
+                break
+            m = re.search(r"note, (\d+) Hz", line)
+            if not m:
+                continue
+            hz = int(m.group(1))
+            time.sleep(0.8)                     # the sound device's queue, and the meter settling
+            dots = []
+            for _ in range(4):
+                got = radio.ask("SM0;")
+                if got and got.isdigit():
+                    dots.append(int(got))
+                time.sleep(0.1)
+            if dots:
+                notes[hz] = sorted(dots)[len(dots) // 2]
+            if hz == 1500:
+                radio.tell("RM1;")
+                got = radio.ask("RM;")
+                if got and len(got) == 5 and got[0] == "1" and got[1:].isdigit():
+                    swr = int(got[1:])
+            if hz >= 1900 and keyed_v is None:
+                keyed_v = volts(radio.ask("VL;"))
+        proc.wait(timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    finally:
+        radio.key(False)
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+        if was and len(was) == 5 and was[0] in "0123":
+            radio.tell(f"RM{was[0]};")
+    return notes, swr, idle_v, keyed_v
 
 
 def main():
@@ -272,7 +362,11 @@ def main():
     ap.add_argument("--power", type=int, default=100, help="the radio's power setting, 10 to 100 (default 100: 10 W)")
     ap.add_argument("--dig-gain", type=int, default=50, help="the radio's DIG gain, 0 to 100 (default 50)")
     ap.add_argument("--filter", type=int, choices=[1, 2, 3, 4], help="select this receive filter on the radio first; the one in use is left otherwise")
+    ap.add_argument("--tx-filter", type=int, choices=[1, 2], help="select this transmit filter on the radio first; the one in use is left otherwise. On our TX-500MP the two measured the same from 600 to 2400 Hz")
     ap.add_argument("--no-filter-check", action="store_true", help="do not record band noise to measure the receive filter")
+    ap.add_argument("--wide", action="store_true", help="with --transmit-test: eight notes from 300 to 3500 Hz, about 25 seconds, to find where the transmit filter ends. It reports and judges nothing. Listen 4 kHz up from the dial first")
+    ap.add_argument("--tune", action="store_true", help="have the radio's built-in antenna tuner tune on this frequency. It TRANSMITS a carrier for a few seconds. Listen first")
+    ap.add_argument("--transmit-test", metavar="CALL", help="TRANSMIT for about 15 seconds as CALL on the radio's frequency, and read its power meter at five notes across the band, its SWR meter and its supply voltage. Listen first")
     ap.add_argument("--kick", default=os.environ.get("RATCHET_KICK"), help="a command that brings a missing sound card back (or set RATCHET_KICK)")
     ap.add_argument("--rigctld-port", type=int, default=4532, help="where rigctld is to listen (default 4532)")
     ap.add_argument("--modem", help="the ratchet-modem program")
@@ -398,6 +492,16 @@ def main():
                     else:
                         bad(f"filters: asked for receive filter {a.filter}, the radio says {after or 'nothing'}")
                 elif two:
+                    if a.tx_filter and not a.check and int(slots[1]) + 1 != a.tx_filter:
+                        radio.tell(f"FL{slots[0]}{a.tx_filter - 1};")
+                        after = radio.ask("FL;")
+                        if after == f"{slots[0]}{a.tx_filter - 1}":
+                            say("set", f"transmit filter: {int(slots[1]) + 1} -> {a.tx_filter}")
+                            slots = after
+                        else:
+                            bad(f"transmit filter: asked for {a.tx_filter}, the radio says {after or 'nothing'}")
+                    elif a.tx_filter and a.check and int(slots[1]) + 1 != a.tx_filter:
+                        bad(f"transmit filter: {int(slots[1]) + 1}, and {a.tx_filter} was wanted")
                     say("   ", f"filters: receive {int(slots[0]) + 1} of 4, transmit {int(slots[1]) + 1} of 2. The radio does not say how wide they are")
                     if a.filter and a.check and int(slots[0]) + 1 != a.filter:
                         bad(f"filters: receive filter {a.filter} was wanted")
@@ -429,9 +533,102 @@ def main():
                         if not short:
                             say("ok ", f"receive filter width: passes {span}; the modem needs {NEED_LOW_HZ} to {NEED_HIGH_HZ:,}")
                         else:
-                            bad(f"receive filter width: passes {span}, and the modem needs {NEED_LOW_HZ} to {NEED_HIGH_HZ:,} Hz. "
-                                f"With {which} selected, hold the radio's filter key and {' and '.join(short)}. "
-                                "Set the transmit filter as wide. (A strong signal on the frequency can mislead this: --no-filter-check skips it)")
+                            # The TX-500 lets a filter's edges be moved; the TX-500MP's manual
+                            # describes choosing a filter by number and nothing more.
+                            how = ("On the TX-500MP filters are chosen by number: turn FLT on in the on-screen menu and try the others with UP and DOWN, or use --filter N"
+                                   if kind == "505" else f"With {which} selected, hold the radio's filter key and {' and '.join(short)}")
+                            bad(f"receive filter width: passes {span}, and the modem needs {NEED_LOW_HZ} to {NEED_HIGH_HZ:,} Hz. {how}. "
+                                "(A strong signal on the frequency can mislead this: --no-filter-check skips it)")
+                if a.tune:
+                    # AC answers 0, then whether the tuner is in line, then whether it is tuning now.
+                    state = radio.ask("AC;")
+                    if a.check:
+                        say("-- ", "antenna tuner: not started with --check" + (f" (the radio says AC{state};)" if state else ""))
+                    elif not ok:
+                        say("-- ", "antenna tuner: not started: put right what is marked NO first")
+                    elif state is None or len(state) != 3 or not state.isdigit():
+                        bad("antenna tuner: the radio did not answer the tuner's command" + (f" (it said AC{state};)" if state else "")
+                            + ". Only the TX-500MP has one built in. Tune by hand and leave --tune out")
+                    else:
+                        if sys.stdin.isatty():
+                            input("      Listen on the frequency. If it is clear, press Return: the radio's tuner TRANSMITS a carrier for a few seconds. ")
+                        radio.tell("AC011;")
+                        began, seen, done = time.time(), False, False
+                        while time.time() - began < 25:
+                            now = radio.ask("AC;")
+                            if now and len(now) == 3 and now[2] == "1":
+                                seen = True
+                            elif now and len(now) == 3 and now[2] == "0" and (seen or time.time() - began > 2):
+                                done = True
+                                break
+                            time.sleep(0.3)
+                        if not done:
+                            radio.tell("AC010;")
+                            bad("antenna tuner: still tuning after 25 seconds, so it was stopped. Is an antenna connected? Tune by hand and look at the SWR")
+                        elif seen:
+                            say("ok ", f"antenna tuner: tuned in {time.time() - began:.0f} s. --transmit-test reads the SWR that results")
+                        else:
+                            say("   ", "antenna tuner: asked to tune, and the radio never said it was tuning. Look at the display: it should show ATU, and a low SWR when it transmits")
+                if a.transmit_test:
+                    print("3b. The transmitter, measured by its own meters")
+                    if a.check:
+                        say("-- ", "not sent with --check")
+                    elif not present:
+                        say("-- ", "not sent: no sound card")
+                    elif not ok:
+                        say("-- ", "not sent: put right what is marked NO first")
+                    else:
+                        if sys.stdin.isatty():
+                            input(f"      Listen on the frequency. If it is clear, press Return: this TRANSMITS as {a.transmit_test} for about {25 if a.wide else 15} seconds. ")
+                        notes, swr, idle_v, keyed_v = transmit_test(radio, modem, a.audio, a.transmit_test, a.wide)
+                        if a.wide and notes:
+                            top = max(notes.values())
+                            for hz in sorted(notes):
+                                d = notes[hz]
+                                rel = f"{10 * math.log10(d / top):+.1f} dB" if d > 0 and top > 0 else "nothing"
+                                say("   ", f"{hz:5d} Hz: {d:2d} of 30 dots, about {0.75 * d:.1f} W, {rel}")
+                            say("   ", f"transmit filter {int(slots[1]) + 1 if two else '?'}: each note left the computer at the same strength, so this is the radio and its cable. "
+                                       "A dot is about 0.75 W, and a difference of one may be nothing")
+                        elif len(notes) < 5:
+                            bad(f"the transmitter: {len(notes)} of 5 notes were read from the radio's power meter. Did the modem play them? Try: {modem} --steps --mycall {a.transmit_test} --audio-in \"{a.audio}\" --audio-out \"{a.audio}\"")
+                        else:
+                            top = max(notes.values())
+                            for hz in sorted(notes):
+                                d = notes[hz]
+                                rel = f"{10 * math.log10(d / top):+.1f} dB" if d > 0 and top > 0 else "nothing"
+                                step = ", which is one step of the meter and may be nothing" if top - d == 1 else ""
+                                # On our TX-500MP's display six dots reach about 4.5 W on its scale.
+                                say("   ", f"{hz:5d} Hz: {d:2d} of 30 dots, about {0.75 * d:.1f} W, {rel}{step}")
+                            if top < 6:
+                                bad(f"power: the meter read {top} of 30 dots at most. Too little is going out to compare the notes: check the DIG gain, the Mac's output level and the SWR")
+                            else:
+                                # One dot near the top of the scale is a few tenths of a decibel.
+                                low = [hz for hz in notes if notes[hz] > 0 and 10 * math.log10(notes[hz] / top) < -1.5 or notes[hz] == 0]
+                                if low == [2400] and notes[2400] * 3 >= top:
+                                    # Our TX-500MP's wider transmit filter does this, and its edge cannot be moved.
+                                    say("   ", "power across the band: level to 1900 Hz and down at 2400 Hz. The modem's top one or two carriers of 61 go out weaker, which costs little")
+                                elif low:
+                                    which_end = "the high notes are down" if min(low) > 1500 else ("the low notes are down" if max(low) < 1500 else "it is uneven across the band")
+                                    fix = ("Try the other transmit filter (--tx-filter 1 or 2; on our TX-500MP the two measured the same from 600 to 2400 Hz), and see that the transmit equalizer, menu 09 EQL, has TX HF, MF and LF at 100"
+                                           if kind == "505" else "With the transmit filter selected, hold the radio's filter key and widen it")
+                                    bad(f"power across the band: more than 1.5 dB down at {', '.join(str(h) for h in sorted(low))} Hz; {which_end}. "
+                                        f"The modem needs {NEED_LOW_HZ} to {NEED_HIGH_HZ:,} Hz passed evenly. {fix}, then run this again")
+                                else:
+                                    say("ok ", "power across the band: within 1.5 dB at all five notes")
+                        if swr is not None:
+                            # One reading to go by: 5 dots while our TX-500MP's display showed 2.7.
+                            if swr >= 4:
+                                bad(f"SWR meter: {swr} of 30 dots, which is high (5 dots read 2.7 on our radio's display). The radio cuts its power to protect itself. "
+                                    "Tune the antenna on this frequency, then run this again")
+                            else:
+                                say("ok " if swr <= 1 else "   ", f"SWR meter: {swr} of 30 dots (5 dots read 2.7 on our radio's display; look at the radio for the figure)")
+                        if idle_v and keyed_v:
+                            if idle_v - keyed_v > 0.5:
+                                bad(f"supply: {idle_v:.1f} V unkeyed, {keyed_v:.1f} V keyed. It sags by more than half a volt, and the power falls with it")
+                            else:
+                                say("ok ", f"supply: {idle_v:.1f} V unkeyed, {keyed_v:.1f} V keyed")
+                        else:
+                            say("   ", "supply: the radio's voltage was not read")
             radio.close()
 
     print("4. Keying")

@@ -68,6 +68,8 @@ struct Args {
     message_read: Vec<String>,
     message_out: Option<String>,
     how_long: bool,
+    steps: bool,
+    steps_wide: bool,
     record: Option<String>,
     replay: Option<String>,
     audio_in: Option<String>,
@@ -110,6 +112,12 @@ fn usage() -> ! {
          --level N            the level those pieces are sent at, 0 to {} (default 1)\n\
          --pieces M           how many to send (default: twice what the message needs)\n\
          --from N             the number of the first, to carry on an earlier run\n\
+         --steps              send five notes across the band the modem uses, 2.5 seconds\n\
+         \x20                    each, and identify: with --mycall and the audio and keying\n\
+         \x20                    options. For measuring a transmitter's power at each\n\
+         \x20                    (tools/preflight --transmit-test does it); nothing reads it\n\
+         --steps-wide         as --steps with eight notes from 300 to 3500 Hz, to find\n\
+         \x20                    where a transmitter's filter ends\n\
          --how-long           with --tone, --sound or --message: print how many seconds\n\
          \x20                    it would take, and send nothing\n\
          --message-read FILE  read a recording of such a message. Give it once for each\n\
@@ -200,6 +208,8 @@ fn parse() -> Args {
         message_read: Vec::new(),
         message_out: None,
         how_long: false,
+        steps: false,
+        steps_wide: false,
         record: None,
         replay: None,
         audio_in: None,
@@ -274,6 +284,11 @@ fn parse() -> Args {
             "--message-read" => a.message_read.push(val()),
             "--message-out" => a.message_out = Some(val()),
             "--how-long" => a.how_long = true,
+            "--steps" => a.steps = true,
+            "--steps-wide" => {
+                a.steps = true;
+                a.steps_wide = true;
+            }
             _ => usage(),
         }
     }
@@ -292,14 +307,16 @@ fn parse() -> Args {
         }
         return a;
     }
-    if a.sound || a.tone || a.message.is_some() || a.sound_read.is_some() || a.tone_read.is_some() || !a.message_read.is_empty() {
+    if a.sound || a.tone || a.steps || a.message.is_some() || a.sound_read.is_some() || a.tone_read.is_some() || !a.message_read.is_empty() {
         // None of these is a station in the usual sense: some only send,
         // one way, and the others only read files.
         let other = role.is_some() || a.call.is_some() || a.send.is_some() || a.text.is_some() || a.recv.is_some() || a.record.is_some() || a.replay.is_some() || a.data_port.is_some() || a.test;
-        let sends = a.sound || a.tone || a.message.is_some();
+        let sends = a.sound || a.tone || a.steps || a.message.is_some();
         let reads = a.sound_read.is_some() || a.tone_read.is_some() || !a.message_read.is_empty();
         // A message goes alone or after a tone; its recordings are read alone.
-        let mixed = (a.message.is_some() && a.sound) || (!a.message_read.is_empty() && (a.sound_read.is_some() || a.tone_read.is_some()));
+        // The steps go alone.
+        let mixed = (a.steps && (a.sound || a.tone || a.message.is_some()))
+            || (a.message.is_some() && a.sound) || (!a.message_read.is_empty() && (a.sound_read.is_some() || a.tone_read.is_some()));
         if other || mixed || (sends && reads) || (sends && a.mycall.is_none()) {
             usage();
         }
@@ -744,6 +761,12 @@ fn run_sound(a: &Args) -> std::io::Result<()> {
             format!("identification, {my}"),
         ];
     }
+    if a.steps {
+        let notes: &[f32] = if a.steps_wide { &tone::WIDE_HZ } else { &tone::STEPS_HZ };
+        (wave, spans) = tone::transmit_steps(&my, notes);
+        lines = notes.iter().map(|hz| format!("note, {hz:.0} Hz")).collect();
+        lines.push(format!("identification, {my}"));
+    }
     if a.sound {
         let at = if wave.is_empty() { 0 } else { wave.len() + 2 * FS };
         let (w, s) = sound::transmit(&my);
@@ -784,6 +807,7 @@ fn run_sound(a: &Args) -> std::io::Result<()> {
         lines.extend(plan.lines);
     }
     let name = match (a.tone, a.sound, a.message.is_some()) {
+        _ if a.steps => "notes across the band",
         (true, true, _) => "tone and sounding",
         (true, false, true) => "tone and message",
         (true, false, false) => "tone",
@@ -830,7 +854,7 @@ fn run_sound(a: &Args) -> std::io::Result<()> {
         }
         now += BLOCK as u64;
     }
-    if now < end {
+    if now < end || a.steps {
         return Ok(());
     }
     say!(
@@ -1034,7 +1058,7 @@ fn main() -> std::io::Result<()> {
     if !a.message_read.is_empty() {
         return message_read(&a.message_read, a.message_out.as_deref());
     }
-    if a.sound || a.tone || a.message.is_some() {
+    if a.sound || a.tone || a.steps || a.message.is_some() {
         return run_sound(&a);
     }
     let test_dir = if a.test { Some(prepare_test(&mut a)?) } else { None };

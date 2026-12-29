@@ -176,6 +176,7 @@ def main():
     ap.add_argument("--audio", default="USB Audio", help="with --transmit: the sound device the radio is on (default \"USB Audio\")")
     ap.add_argument("--rigctld", default="127.0.0.1:4532", help="with --transmit: where rigctld listens (default 127.0.0.1:4532); \"none\" to key by VOX tone")
     ap.add_argument("--preflight", action="store_true", help="with --transmit: run tools/preflight first, which sets a Lab599 TX-500 to this frequency and starts rigctld")
+    ap.add_argument("--tune", action="store_true", help="with --preflight: have the radio's built-in antenna tuner tune on this frequency first (a TX-500MP has one). It transmits a carrier for a few seconds")
     ap.add_argument("--yes", action="store_true", help="do not wait for Return before the countdown")
     a = ap.parse_args()
 
@@ -195,8 +196,9 @@ def main():
         asked = subprocess.run([modem, *flag_list, "--mycall", "N0CALL", "--how-long"], capture_output=True, text=True)
         if asked.returncode != 0 or not asked.stdout.strip():
             sys.exit(f"{modem} would not plan that message. Is it built from this repository? It said:\n{asked.stdout}{asked.stderr}")
-        for line in asked.stdout.strip().splitlines()[:-1]:
-            print(line)
+        for line in asked.stderr.splitlines():
+            if line.startswith("message "):
+                print(line)
         sent, reads = int(asked.stdout.strip().splitlines()[-1]), (("tone",) if a.tone else ())
     elif a.both:
         sent, flags, reads = TONE + 2 + SOUNDING, "--tone --sound", ("tone", "sound")
@@ -215,7 +217,7 @@ def main():
         if a.rigctld == "none" or not a.rigctld.startswith(("127.0.0.1:", "localhost:")):
             sys.exit("--preflight starts its own rigctld on this computer, so --rigctld must be 127.0.0.1:PORT.")
         cmd = [sys.executable, os.path.join(REPO, "tools", "preflight"), f"{a.freq:g}", "--audio", a.audio,
-               "--rigctld-port", a.rigctld.rsplit(":", 1)[1], "--modem", modem]
+               "--rigctld-port", a.rigctld.rsplit(":", 1)[1], "--modem", modem] + (["--tune"] if a.tune else [])
         if shutil.which("uv"):
             cmd = ["uv", "run", "--script"] + cmd[1:]
         print(f"Preflight: setting the radio to {a.freq:g} kHz.")
