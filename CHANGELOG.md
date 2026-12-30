@@ -18,6 +18,9 @@ All notable changes to Ratchet are recorded here. The project was called Braza u
 - The simulations behind the published comparisons faded faster than this path did. Their figures stand for the paths they model. How top-ups compare with whole repeats depends on how fast the path fades, and the one real path measured so far was slow.
 - To be considered, and simulated before anything is built: on a slowly fading path, wait before sending a top-up, or send something else first. A station already sees how the signal moves from one transmission to the next.
 - These are 16 to 24 simulated soundings a row and 10 real ones. A difference of a few packets is within what chance gives.
+- That idea, simulated. One packet and five ways of following a failed first transmission went through the same 200 fading paths. On a slow fade (0.1 Hz), packets delivered of 200 at levels 1, 2 and 4: nothing more, 125, 134 and 75; top-ups at once, as the modem sends them, 174, 183 and 177; the same top-ups 10 seconds later, 184, 191 and 185; one at 10 and one at 20 seconds, 186, 193 and 189; a whole repeat at once, 187, 192 and 183; a whole repeat after 10 seconds, 189, 195 and 187. On a fast fade (1 Hz) every one delivered 198 to 200.
+- So on a slow fade top-ups sent later rescue more, 59 of 75 failed packets at level 1 where sending at once rescues 49, and do as well as a whole repeat for about a third of the air time. On a fast fade waiting costs nothing. A session need not wait in silence: it can send the next packet and come back.
+- That needs the receiver to keep what it has of two packets at once. Today it keeps one, and starts afresh when another packet arrives, so a 0.6.0 receiver would lose by it. Both ends have to know. To be planned, and simulated as a whole session, before anything is built.
 
 ### The transmitter measured by its own meters
 
@@ -48,7 +51,12 @@ All notable changes to Ratchet are recorded here. The project was called Braza u
 - `tools/sound-listen FREQ --message FILE` does it in one command: records on every receiver, transmits with `--transmit`, pools every recording, and compares the result with the file sent. `--how-long` lets it ask the modem how long a transmission will take.
 - The format is in the protocol document, section 14.9, marked as under trial.
 - Through the real transmitter, 28 December on 7.113 MHz: a 991-byte text, 6 pieces at level 1, sent as 14. A HackRF beside the transmitter recorded it, and `--message-read` read all 14 pieces and gave back the text, the same byte for byte. `tools/sound-listen --message` ran the whole of it against ten public receivers, which after dark heard next to nothing: western Montana, with the tone at -11 dB, read one piece's header.
-- Not yet tried: a message rebuilt from recordings made over the ionosphere, and pooling across real receivers.
+- Over the ionosphere, 29 December (01:29 UTC on the 30th), 14.108 MHz, half an hour after sunset: the same 991-byte text, 6 pieces at level 1, sent as 14 in 100 seconds. Lake Chelan, 1,180 km, with the tone at +5.5 dB, read the headers of 13 and the contents of 6: pieces 2, 3, 4, 6, 7 and 13. Six is what the message needs, and it came back whole, the same byte for byte. This is the first Ratchet message delivered over the ionosphere, and nothing was listening for it but a public receiver.
+- Three of the six were the message's own blocks and three were combinations. Blocks 0, 1 and 5 never arrived as themselves. Had the six blocks been sent in rotation over the same 14 transmissions, the transmissions that got through would have carried blocks 0, 1, 2, 3, 4 and 1 again: five of six, and no message. The path faded as the run went on: the seven pieces not read arrived 4 to 10 dB under what level 1 needs.
+- One run, one receiver. Seven other receivers recorded and heard nothing, so nothing was pooled.
+- Two runs, minutes later, with the tone down to +0.5 dB and the band closing: the same text at level 0, where it is 12 pieces. The first run sent 8, which cannot complete it, and Lake Chelan read all 8. The second sent 16 more, numbered on from the first, and it read 14. Read together, the two recordings gave the message from the first run's 8 and 4 of the second's. The second run's 14 were enough alone as well, so this shows pieces from two runs adding up and does not show a case where neither run would have done.
+- Level 0 lost 2 pieces of 24 on a path where level 1, five minutes before and 5 dB stronger at the start, lost 7 of 13.
+- Not yet tried: pooling across real receivers, which needs two that hear the same run.
 
 ### Pat
 
