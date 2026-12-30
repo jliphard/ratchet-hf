@@ -63,19 +63,22 @@ pub const LEVELS: [Level; 11] = [
 /// SNR in dB (in 3 kHz) at which each level loses 10% of its frames on a
 /// steady channel, on the scale of `reference_snr`: what an untrimmed
 /// transmission at the standard level would show. Measured with `cargo run --release --example calibrate`.
-pub const THRESHOLDS: [f32; 11] = [-9.0, -6.5, -3.0, -0.5, 1.5, 4.0, 4.5, 7.5, 10.5, 11.5, 12.5];
+pub const THRESHOLDS: [f32; 11] = [-11.0, -8.0, -4.5, -2.0, 0.5, 2.0, 2.5, 6.0, 8.5, 9.5, 11.0];
 
 /// How a transmission's peaks are trimmed before it is sent.
 ///
-/// The carriers of a symbol now and then line up and make a peak 12 dB above
-/// the average, and a transmitter has to leave room for it. Each symbol is
-/// clipped at `ratio` times the average level and whatever the clipping put
-/// outside the carriers is taken out again, `rounds` times over; nothing new
-/// appears outside the band. The peaks then stand about 8.5 dB above the
-/// average instead of 12, and the whole transmission is sent `boost_db`
-/// louder, with peaks no higher than before. The clipping is a little noise of
+/// The carriers of a symbol now and then line up and make a peak 12 dB and
+/// more above the average, and a transmitter has to leave room for it. What a
+/// sideband transmitter's power follows is the envelope: the signal and its
+/// quadrature together. Each symbol's envelope is drawn at four times the
+/// sample rate, so that the peaks between samples show, held there to `ratio`
+/// times the average level, and whatever that put outside the carriers is
+/// taken out again, `rounds` times over; nothing new appears outside the
+/// band. With the joins between symbols smoothed, the envelope then peaks 7.5
+/// to 10.5 dB above the average instead of 13 to 14, and the whole
+/// transmission is sent `boost_db` louder. The trimming is a little noise of
 /// the sender's own making: heavily coded levels hardly notice it, lightly
-/// coded ones and 16-QAM do, so they get less of it or none.
+/// coded ones and 16-QAM do, so they get less of it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Trim {
     pub ratio: f32,
@@ -88,8 +91,9 @@ pub struct Trim {
 
 impl Trim {
     pub const NONE: Trim = Trim { ratio: 0.0, rounds: 0, boost_db: 0.0, floor_db: f32::INFINITY };
-    pub const HARD: Trim = Trim { ratio: 1.5, rounds: 8, boost_db: 3.5, floor_db: 10.85 };
-    pub const GENTLE: Trim = Trim { ratio: 2.2, rounds: 4, boost_db: 2.0, floor_db: 19.1 };
+    pub const HARD: Trim = Trim { ratio: 1.6, rounds: 8, boost_db: 5.0, floor_db: 10.5 };
+    pub const GENTLE: Trim = Trim { ratio: 2.4, rounds: 4, boost_db: 3.5, floor_db: 19.0 };
+    pub const LIGHT: Trim = Trim { ratio: 3.0, rounds: 4, boost_db: 2.0, floor_db: 29.5 };
     /// Most that taking the clipping's noise out may add to a measurement, dB.
     /// Close to the floor a few tenths of a dB of error in the measurement
     /// would otherwise become many dB.
@@ -113,7 +117,7 @@ pub const CONTROL_TRIM: Trim = Trim::HARD;
 pub fn trim(level: usize) -> Trim {
     let l = spec(level);
     if l.bps != 2 {
-        Trim::NONE
+        Trim::LIGHT
     } else if 3 * l.num <= 2 * l.den {
         Trim::HARD
     } else {

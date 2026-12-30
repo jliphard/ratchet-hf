@@ -409,8 +409,8 @@ mod tests {
         let k = crate::fountain::blocks(msg.len(), piece_size(level));
         let plan = transmit("W6AAA", &msg, level, 0, 2 * k).unwrap();
         let x = padded(&plan.wave);
-        let a = read(&through(&x, -4.0, 0.1, 21));
-        let b = read(&through(&x, -4.0, 0.1, 22));
+        let a = read(&through(&x, -5.5, 0.1, 21));
+        let b = read(&through(&x, -5.5, 0.1, 22));
         println!("of {} sent and {k} needed: one receiver read {}, the other {}", 2 * k, a.pieces.len(), b.pieces.len());
         assert!(a.pieces.len() < 2 * k && b.pieces.len() < 2 * k, "the path must lose something");
         let mut pool = Pool::new();
@@ -427,8 +427,8 @@ mod tests {
         let level = 1;
         let plan = transmit("W6AAA", &msg, level, 0, 30).unwrap();
         let x = padded(&plan.wave);
-        let a = read(&through(&x, -7.5, 0.1, 41));
-        let b = read(&through(&x, -7.5, 0.1, 42));
+        let a = read(&through(&x, -9.0, 0.1, 41));
+        let b = read(&through(&x, -9.0, 0.1, 42));
         let mut whole = Pool::new();
         whole.add_all(&a);
         whole.add_all(&b);

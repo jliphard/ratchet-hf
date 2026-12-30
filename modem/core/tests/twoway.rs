@@ -255,7 +255,7 @@ fn fading_and_noise_do_not_corrupt_or_stall_a_long_exchange() {
 #[test]
 fn a_long_transfer_identifies_at_least_every_ten_minutes() {
     let m = bytes(30_000, 8);
-    let mut p = Pair::new(-3.0, 0.2, 3);
+    let mut p = Pair::new(-4.5, 0.2, 3);
     p.a.push_data(&m);
     p.a.close_input();
     p.until(3000.0, "the transfer", |p| p.a.finished());

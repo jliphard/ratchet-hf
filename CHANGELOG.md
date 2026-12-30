@@ -4,6 +4,23 @@ All notable changes to Ratchet are recorded here. The project was called Braza u
 
 ## Unreleased
 
+### The envelope trimmed, between the samples: 1 to 2 dB for every level
+
+This changes the transmitted signal and will be 0.7.0. A first form went through the radio and was found wanting; the final form went through it the same evening and did what was predicted. Neither has been compared with 0.6.0 on a weak path yet.
+
+- The peak trim clipped the 8 kHz samples. Two things got past it. The peaks that reach the transmitter fall between the samples as often as on them. And a sideband transmitter's power follows the envelope, the signal and its quadrature together, which can peak where the signal itself does not
+- First attempt: clip the signal at four times the sample rate and smooth the joins between symbols. On paper the signal's own peak fell from 8.5 to 6.25 dB over average for the slowest level, and the boost went from 3.5 to 6.0 dB. Sent through the TX-500 and recorded on the HackRF beside it on 29 December, the peak over average was 7.9 dB against 8.4 dB for 0.6.0: a gain of half a decibel, not two. The recording was right and the measure was wrong. The envelope of that waveform peaks at 8.4 dB, 2 dB above its samples. That one sounding went out with envelope peaks about 2 dB higher than 0.6.0's
+- Now the envelope itself is held to the limit, at four times the sample rate, with the joins smoothed as before: the first four samples of each symbol's prefix are blended from the symbol before. A receiver's window starts later than that and does not see it
+- Envelope peak over average: hard trim 7.4 dB (0.6.0: 9.1), gentle 9.0 dB, and a new light trim for 16-QAM 10.5 dB (untrimmed: 13 to 14). The trimming's own noise is where it was
+- The ceiling is the envelope peak of 0.6.0's slow levels, 12.6 dB above the standard level, and the test that enforces it now measures the envelope. Under it the boosts go from 3.5 to 5.0 dB for levels 0 to 4, from 2.0 to 3.5 dB for levels 5 and 6, and from nothing to 2.0 dB for 16-QAM, whose peaks also come down by more than a decibel
+- Thresholds recalibrated in the decoder: −11.0, −8.0, −4.5, −2.0, 0.5, 2.0, 2.5, 6.0, 8.5, 9.5, 11.0 dB. That is 1 to 2 dB lower at every level, in half-decibel steps
+- A sounding from the new sender read the same in the 0.6.0 reader as in the new one, and a 0.6.0 sounding reads in the new one
+- The final form through the TX-500 on 29 December, one sounding recorded on the HackRF beside it: the envelope's peak over average, taken as the level passed one time in ten thousand, was 6.9 dB for the slow levels against 8.4 dB for 0.6.0 on 26 December, and 10.2 dB for 16-QAM against 12.4 dB. The digital waveform predicted 6.8 and 10.1 dB. Power beyond the carriers was the same to within half a decibel. All 24 transmissions decoded
+- In the first attempt's recording the 16-QAM transmissions measured about 21 dB where 0.6.0's measured 27 to 29 dB. With the final form they measured 24 to 26 dB, so that was the first waveform's higher peaks in the transmitter and not the recording
+- Still to do: the same half hour on a weak path with 0.6.0 and this build in turn, to see the 1 to 2 dB in packets decoded
+- Five tests sat at a signal strength where the old sender just struggled; each moved down 1.5 dB to stay on the hard case
+- Protocol section 9.1 gives the procedure and the new table
+
 ### Preflight measures the receive filter
 
 - `tools/preflight` now reports which of the TX-500's receive and transmit filters are selected, and measures how wide the receive filter is: it records three seconds of band noise through the modem and finds the edges where the noise falls away. Narrower than the 560 to 2,440 Hz the modem needs is marked NO, with which cut to move. The radio's `FL` command gives the filter's number and not its width, which is why it is measured
@@ -21,6 +38,7 @@ All notable changes to Ratchet are recorded here. The project was called Braza u
 - That idea, simulated. One packet and five ways of following a failed first transmission went through the same 200 fading paths. On a slow fade (0.1 Hz), packets delivered of 200 at levels 1, 2 and 4: nothing more, 125, 134 and 75; top-ups at once, as the modem sends them, 174, 183 and 177; the same top-ups 10 seconds later, 184, 191 and 185; one at 10 and one at 20 seconds, 186, 193 and 189; a whole repeat at once, 187, 192 and 183; a whole repeat after 10 seconds, 189, 195 and 187. On a fast fade (1 Hz) every one delivered 198 to 200.
 - So on a slow fade top-ups sent later rescue more, 59 of 75 failed packets at level 1 where sending at once rescues 49, and do as well as a whole repeat for about a third of the air time. On a fast fade waiting costs nothing. A session need not wait in silence: it can send the next packet and come back.
 - That needs the receiver to keep what it has of two packets at once. Today it keeps one, and starts afresh when another packet arrives, so a 0.6.0 receiver would lose by it. Both ends have to know. To be planned, and simulated as a whole session, before anything is built.
+- Simulated as a session, and it gains nothing. With acknowledgements taken as perfect and the level held, 1,600 packets a case went out one at a time, as now, and with two and three in flight, the one that had waited longest going next. On a slow fade (0.1 Hz) at levels 1, 2 and 4: 205, 439 and 773 bit/s as now; 205, 441 and 760 with two in flight; 203, 441 and 768 with three. On a fast fade (1 Hz): 253, 516 and 756; 252, 515 and 750; 253, 519 and 755. No packet was given up in any of them. The packet sent in place of the top-up goes into the same fade and fails in its turn: a fade costs the same air time whichever packet is spent on it. The single-packet figures above count what is delivered within a fixed number of transmissions, which is a sounding's rule and a one-way message's, and not a session's, which keeps going. So this will not be built. It also explains the soundings of 27 December better than the timing alone did: there a packet was allowed two top-ups or one repeat and no more.
 
 ### The transmitter measured by its own meters
 

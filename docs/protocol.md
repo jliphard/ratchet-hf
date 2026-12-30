@@ -143,17 +143,17 @@ A level fixes the modulation and the code rate of a packet. Its k information bi
 
 | Level | Modulation | Code rate | Information bits | User bytes | Trim | Threshold (dB) |
 |---|---|---|---|---|---|---|
-| 0 | QPSK | 1/12 | 886 | 100 | hard | −9.0 |
-| 1 | QPSK | 1/6 | 1779 | 212 | hard | −6.5 |
-| 2 | QPSK | 1/3 | 3564 | 435 | hard | −3.0 |
-| 3 | QPSK | 1/2 | 5349 | 658 | hard | −0.5 |
-| 4 | QPSK | 2/3 | 7134 | 881 | hard | 1.5 |
-| 5 | QPSK | 3/4 | 8026 | 993 | gentle | 4.0 |
-| 6 | QPSK | 5/6 | 8919 | 1104 | gentle | 4.5 |
-| 7 | 16-QAM | 1/2 | 10704 | 1328 | none | 7.5 |
-| 8 | 16-QAM | 2/3 | 14274 | 1774 | none | 10.5 |
-| 9 | 16-QAM | 3/4 | 16059 | 1997 | none | 11.5 |
-| 10 | 16-QAM | 5/6 | 17844 | 2220 | none | 12.5 |
+| 0 | QPSK | 1/12 | 886 | 100 | hard | −11.0 |
+| 1 | QPSK | 1/6 | 1779 | 212 | hard | −8.0 |
+| 2 | QPSK | 1/3 | 3564 | 435 | hard | −4.5 |
+| 3 | QPSK | 1/2 | 5349 | 658 | hard | −2.0 |
+| 4 | QPSK | 2/3 | 7134 | 881 | hard | 0.5 |
+| 5 | QPSK | 3/4 | 8026 | 993 | gentle | 2.0 |
+| 6 | QPSK | 5/6 | 8919 | 1104 | gentle | 2.5 |
+| 7 | 16-QAM | 1/2 | 10704 | 1328 | light | 6.0 |
+| 8 | 16-QAM | 2/3 | 14274 | 1774 | light | 8.5 |
+| 9 | 16-QAM | 3/4 | 16059 | 1997 | light | 9.5 |
+| 10 | 16-QAM | 5/6 | 17844 | 2220 | light | 11.0 |
 
 The threshold is the SNR at which the reference implementation loses 10% of frames on a steady channel. It guides level selection and is not part of the signal. It is given on one scale for all levels: the SNR in 3 kHz that a transmission at the standard level of 0.1 rms would have on that path. A trimmed level is sent louder than that (section 9.1), which is why its threshold is lower than its modulation and code alone would give.
 
@@ -161,17 +161,23 @@ The threshold is the SNR at which the reference implementation loses 10% of fram
 
 The 61 carriers of a symbol now and then line up, and an untrimmed transmission peaks 12 to 13.5 dB above its average. A transmitter limited by its peak power has to leave that room, and sends a watt or two on average from a 10 W radio. The reference sender trims the peaks of the transmissions that can stand it and sends them louder by what it gained.
 
-For each symbol, taking the 256 samples after the cyclic prefix: limit every sample to ±(ratio × 0.1); transform; set to zero every bin that is not one of the 61 carriers, pilots and data alike being left as the clipping made them; transform back. Do that `rounds` times, then copy the last 64 samples in front as the prefix. When every symbol is done, scale the whole transmission to an rms of 0.1 × 10^(boost/20).
+A sideband transmitter's power follows the envelope of the audio it is given: the signal and its quadrature together. A waveform can keep its own samples low and still peak in its envelope, and the envelope peaks between the 8 kHz samples as often as on them. So it is the envelope that is trimmed, at four times the sample rate.
 
-| Trim | Ratio | Rounds | Boost (dB) | Peak over average, about (dB) | Used for |
+For each symbol, taking the 256 samples after the cyclic prefix: transform; put the 61 carriers in bins 18 to 78 of a 1024-point transform, leaving the mirror bins empty, and transform back. That gives 1024 complex values z, each half of the signal plus j times its quadrature, so the envelope is 2|z|. Wherever 2|z| exceeds ratio × 0.1, scale z down to meet it, keeping its angle. Transform; take bins 18 to 78 as the carriers, pilots and data alike as the trimming made them, with every other bin zero; transform back at 256 points to a real symbol. Do that `rounds` times, then copy the last 64 samples in front as the prefix.
+
+A symbol starts where its own cycle starts and not where the symbol before left off, and the jump between them overshoots. So the joins are smoothed. For every symbol but the first of a transmission, and for j = 0 to 3, sample j of its prefix becomes a × itself + (1 − a) × sample 64 + j of the symbol before, which is that symbol carried on round its cycle, with a = 0.5 − 0.5 cos(π (j + 0.5) / 4). That takes half a millisecond of the 8 ms prefix. When every symbol is done, scale the whole transmission to an rms of 0.1 × 10^(boost/20).
+
+| Trim | Ratio | Rounds | Boost (dB) | Envelope peak over average, about (dB) | Used for |
 |---|---|---|---|---|---|
-| hard | 1.5 | 8 | 3.5 | 8.5 | QPSK at code rate 2/3 and below; control frames |
-| gentle | 2.2 | 4 | 2.0 | 10 | QPSK at rates 3/4 and 5/6 |
-| none | | | 0 | 12 to 13.5 | 16-QAM |
+| hard | 1.6 | 8 | 5.0 | 7.4 | QPSK at code rate 2/3 and below; control frames |
+| gentle | 2.4 | 4 | 3.5 | 9.0 | QPSK at rates 3/4 and 5/6 |
+| light | 3.0 | 4 | 2.0 | 10.5 | 16-QAM |
 
 Short levels follow the same rule by their modulation and rate. The header of a data transmission rides in its symbols and is trimmed with them.
 
-Nothing appears outside the carriers, and no transmission peaks higher than an untrimmed one. The clipping is noise of the sender's own making, about 11 dB below the signal for the hard trim and 19 dB for the gentle one. The slow levels lose about 0.5 dB to it and gain 3.5 dB; 16-QAM would lose more than it gained.
+Nothing appears outside the carriers in the part of a symbol a receiver uses, and no transmission's envelope peaks more than 12.6 dB above the standard level. The trimming is noise of the sender's own making, about 10.5 dB below the signal for the hard trim, 19 dB for the gentle one and 29.5 dB for the light one. Measured in the reference decoder, the thresholds of section 9 came down by 1 to 2 dB against the trim of releases up to 0.6.0.
+
+Up to 0.6.0 the 8 kHz samples themselves were clipped, with boosts of 3.5 and 2.0 dB and 16-QAM untrimmed. The envelope of its slow levels peaked 12.6 dB above the standard level, which is where the ceiling here comes from, and its untrimmed 16-QAM a decibel and more above that. Stations of either kind decode each other. Each misjudges the other's path by the difference in boost, 1.5 to 2 dB, when it picks a level.
 
 A receiver needs no telling and no change. Trimming is the sender's choice, and a sender may trim otherwise or not at all. A receiver that picks levels from the SNR it measures should allow for it, though: the reference takes the clipping's noise and the boost out of each measurement before comparing it with the thresholds, so that one number describes the path whichever level it was measured on. Close to the clipping's floor that correction is held to 7 dB.
 

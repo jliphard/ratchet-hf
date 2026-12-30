@@ -264,11 +264,11 @@ fn weak_transfer(mode: Mode, snr_db: f32, bytes: usize, limit: f64) -> (Vec<u8>,
 
 #[test]
 fn a_header_that_was_due_is_taken_where_it_cannot_be_read() {
-    // At -15 dB a header is read alone about one time in three. Before the
+    // At -16.5 dB a header is read alone about one time in three. Before the
     // receiver asked whether it was one of the few that could come next,
     // nothing got through here at all.
     for mode in [Mode::Chase, Mode::Ir] {
-        let (data, got, secs, expected) = weak_transfer(mode, -15.0, 300, 900.0);
+        let (data, got, secs, expected) = weak_transfer(mode, -16.5, 300, 900.0);
         assert_eq!(got, data, "{mode:?}");
         assert!(secs < 600.0, "{mode:?} took {secs:.0} s");
         assert!(expected >= 5, "{mode:?}: only {expected} headers taken as due");

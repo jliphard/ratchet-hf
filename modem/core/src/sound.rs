@@ -718,7 +718,7 @@ mod tests {
         let got = |r: &Report| (r.slots.iter().map(|s| s.parts.iter().filter(|p| p.found).count()).sum::<usize>(), r.slots[0].ir2 || r.slots[0].chase);
         let (mut plain, mut placed) = ((0, 0), (0, 0));
         for seed in 0..3 {
-            let y = weak(-13.0, seed);
+            let y = weak(-14.5, seed);
             let (a, b) = (got(&analyse_with(&y, false)), got(&analyse_with(&y, true)));
             assert!(b.0 >= a.0 && b.1 >= a.1, "the schedule must not lose anything: {a:?} {b:?}");
             plain = (plain.0 + a.0, plain.1 + a.1 as usize);

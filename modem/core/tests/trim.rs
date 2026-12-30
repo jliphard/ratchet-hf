@@ -29,37 +29,39 @@ fn rms(x: &[f32]) -> f32 {
     (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt()
 }
 
-/// The largest value between the samples as well as on them.
+/// The largest value of the envelope, between the samples as well as on
+/// them: the signal and its quadrature together, which is what the peak power
+/// of a sideband transmitter follows. A waveform can keep its own samples low
+/// and still peak in this.
 fn peak(x: &[f32]) -> f32 {
-    const H: i32 = 24;
-    let pi = std::f32::consts::PI;
-    let mut top = 0f32;
-    for n in H as usize..x.len() - H as usize {
-        for ph in 0..4 {
-            let t = ph as f32 / 4.0;
-            let mut acc = 0f32;
-            for k in -H + 1..=H {
-                let d = k as f32 - t;
-                let sinc = if d.abs() < 1e-6 { 1.0 } else { (pi * d).sin() / (pi * d) };
-                acc += x[(n as i32 + k) as usize] * sinc * (0.5 + 0.5 * (pi * d / H as f32).cos());
-            }
-            top = top.max(acc.abs());
-        }
+    let n = (x.len() + 512).next_power_of_two();
+    let mut a = vec![C::ZERO; n];
+    for (v, s) in a.iter_mut().skip(256).zip(x) {
+        *v = C::new(*s, 0.0);
     }
-    top
+    Fft::new(n).forward(&mut a);
+    // The upper half of the spectrum alone, four times as finely sampled,
+    // and back by the forward transform of its conjugate.
+    let mut fine = vec![C::ZERO; 4 * n];
+    for c in 1..n / 2 {
+        fine[c] = a[c].conj();
+    }
+    Fft::new(4 * n).forward(&mut fine);
+    fine.iter().map(|v| 2.0 * (v.re * v.re + v.im * v.im).sqrt() / n as f32).fold(0.0, f32::max)
 }
 
 #[test]
 fn nothing_peaks_higher_than_before() {
-    // The ceiling is where untrimmed transmissions already reach.
-    // Untrimmed transmissions reach 12 to 13.5 dB above the standard level.
-    let ceiling = TX_RMS * 10f32.powf(12.5 / 20.0);
-    assert!((7..LEVELS.len()).all(|l| peak(&wave(l, Trim::NONE, 0)) > 0.9 * ceiling));
-    for level in (0..LEVELS.len()).filter(|l| frame::trim(*l) != Trim::NONE) {
+    // The ceiling is where the envelope of release 0.6.0's slow levels
+    // reached. Its 16-QAM, untrimmed, went a decibel and more above that.
+    let ceiling = TX_RMS * 10f32.powf(12.6 / 20.0);
+    assert!((7..LEVELS.len()).any(|l| (0..3).any(|p| peak(&wave(l, Trim::NONE, p)) > ceiling)));
+    for level in 0..LEVELS.len() {
         for pkt in 0..3 {
             let w = wave(level, frame::trim(level), pkt);
             let want = TX_RMS * 10f32.powf(frame::trim(level).boost_db / 20.0);
             assert!((rms(&w) / want - 1.0).abs() < 0.01, "level {level}: rms {}", rms(&w));
+            println!("level {level}: envelope peak {:.2} dB over the standard level", 20.0 * (peak(&w) / TX_RMS).log10());
             assert!(peak(&w) <= ceiling, "level {level}: peak {} above {ceiling}", peak(&w));
         }
     }
@@ -67,11 +69,11 @@ fn nothing_peaks_higher_than_before() {
 }
 
 #[test]
-fn slow_levels_gain_at_least_three_db() {
+fn slow_levels_gain_at_least_four_and_a_half_db() {
     for level in 0..=4 {
         let (plain, trimmed) = (wave(level, Trim::NONE, 1), wave(level, frame::trim(level), 1));
         let gain = 20.0 * (rms(&trimmed) / rms(&plain)).log10();
-        assert!(gain >= 3.0 && peak(&trimmed) <= peak(&plain), "level {level}: {gain} dB");
+        assert!(gain >= 4.5 && peak(&trimmed) <= peak(&plain), "level {level}: {gain} dB");
     }
 }
 
@@ -112,7 +114,7 @@ fn reported_snr_is_the_paths_at_every_level() {
             // The measurement reads low on weak signals, trimmed or not, and
             // is held back near the clipping's floor.
             let low = if snr < 0.0 { 5.0 } else { 1.5 };
-            assert!(got < snr + 1.0 && got > (snr - low).min(13.0), "level {level} at {snr} dB reported {got}");
+            assert!(got < snr + 1.0 && got > (snr - low).min(11.0), "level {level} at {snr} dB reported {got}");
         }
     }
 }

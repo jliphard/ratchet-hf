@@ -31,6 +31,10 @@ pub const HDR_CELLS: usize = HDR_CODED * HDR_REP / 2;
 /// The receiver starts each FFT this many samples early, inside the cyclic
 /// prefix, so that a late timing estimate or an earlier path does no harm.
 pub const BACKOFF: usize = 24;
+/// Peaks are trimmed on a waveform this many times as fine as the modem's.
+const FINE: usize = 4;
+/// Samples at the start of each symbol blended from the symbol before.
+pub const JOIN: usize = 4;
 /// A symbol with this many times the frame's usual noise is treated as hit by a burst.
 const BURST: f32 = 2.5;
 /// A carrier with this many times the usual noise is treated as hit by an interfering signal.
@@ -156,6 +160,8 @@ impl Fit {
 pub struct Ofdm {
     fits: Vec<Fit>,
     fft: Fft,
+    /// For trimming: four times as fine, to see the waveform between samples.
+    fft_fine: Fft,
     pilots: Vec<C>,
     data_carriers: Vec<usize>,
     hdr_cells: Vec<u32>,
@@ -222,6 +228,7 @@ impl Ofdm {
         Ofdm {
             fits: DELAY_HALF_WIDTHS.iter().map(|w| Fit::new(*w)).collect(),
             fft: Fft::new(NFFT),
+            fft_fine: Fft::new(FINE * NFFT),
             pilots,
             data_carriers,
             hdr_cells,
@@ -315,7 +322,24 @@ impl Ofdm {
             out.extend(x.iter().map(|v| v.re * self.amp));
             debug_assert_eq!(out.len() - start, SYM);
         }
-        self.trimmed(out)
+        Self::joined(self.trimmed(out))
+    }
+
+    /// Smooths the joins between symbols. Each symbol starts where its own
+    /// circle starts, not where the one before left off, and a waveform that
+    /// jumps overshoots between samples and spreads beyond the carriers. The
+    /// first `JOIN` samples of each symbol's prefix are blended from the symbol
+    /// before, carried on round its circle. A receiver's window begins later
+    /// in the prefix than that and never sees it.
+    fn joined(mut out: Vec<f32>) -> Vec<f32> {
+        for k in 1..out.len() / SYM {
+            let b = k * SYM;
+            for j in 0..JOIN {
+                let a = 0.5 - 0.5 * (std::f32::consts::PI * (j as f32 + 0.5) / JOIN as f32).cos();
+                out[b + j] = a * out[b + j] + (1.0 - a) * out[b - SYM + NCP + j];
+            }
+        }
+        out
     }
 
     /// Applies `self.trim` to a whole transmission.
@@ -326,20 +350,38 @@ impl Ofdm {
         }
         let limit = t.ratio * TX_RMS;
         let mut x = vec![C::ZERO; NFFT];
+        let mut fine = vec![C::ZERO; FINE * NFFT];
         for sym in out.chunks_mut(SYM) {
             let (prefix, body) = sym.split_at_mut(NCP);
             for _ in 0..t.rounds {
+                // The symbol's carriers...
                 for (v, s) in x.iter_mut().zip(body.iter()) {
-                    *v = C::new(s.clamp(-limit, limit), 0.0);
+                    *v = C::new(*s, 0.0);
                 }
                 self.fft.forward(&mut x);
-                for (b, v) in x.iter_mut().enumerate() {
-                    let c = b.min(NFFT - b);
-                    if (BIN0..BIN0 + NUSED).contains(&c) {
-                        *v = v.conj();
-                    } else {
-                        *v = C::ZERO;
-                    }
+                // ...as a waveform four times as fine, which shows what the
+                // signal does between the modem's samples. Only the upper
+                // half of the spectrum is filled, so each value is half the
+                // signal and its quadrature together: its size is half the
+                // envelope, which is what a sideband transmitter's power
+                // follows...
+                fine.iter_mut().for_each(|v| *v = C::ZERO);
+                for c in BIN0..BIN0 + NUSED {
+                    fine[c] = x[c].conj();
+                }
+                self.fft_fine.forward(&mut fine);
+                // ...the envelope held to the limit...
+                for v in fine.iter_mut() {
+                    let env = 2.0 * (v.re * v.re + v.im * v.im).sqrt() / NFFT as f32;
+                    let k = if env > limit { limit / env } else { 1.0 };
+                    *v = C::new(v.re * k / NFFT as f32, -v.im * k / NFFT as f32);
+                }
+                self.fft_fine.forward(&mut fine);
+                // ...and only its carriers kept.
+                x.iter_mut().for_each(|v| *v = C::ZERO);
+                for c in BIN0..BIN0 + NUSED {
+                    x[NFFT - c] = fine[c] * C::new(1.0 / FINE as f32, 0.0);
+                    x[c] = x[NFFT - c].conj();
                 }
                 self.fft.forward(&mut x);
                 for (s, v) in body.iter_mut().zip(x.iter()) {
