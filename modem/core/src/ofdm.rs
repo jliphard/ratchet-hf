@@ -322,6 +322,9 @@ impl Ofdm {
             out.extend(x.iter().map(|v| v.re * self.amp));
             debug_assert_eq!(out.len() - start, SYM);
         }
+        if self.trim.samples {
+            return self.trimmed_samples(out);
+        }
         Self::joined(self.trimmed(out))
     }
 
@@ -339,6 +342,36 @@ impl Ofdm {
                 out[b + j] = a * out[b + j] + (1.0 - a) * out[b - SYM + NCP + j];
             }
         }
+        out
+    }
+
+    /// The trim of releases up to 0.6.0: each symbol's own samples clipped,
+    /// and what that put outside the carriers taken out again.
+    fn trimmed_samples(&self, mut out: Vec<f32>) -> Vec<f32> {
+        let t = self.trim;
+        let limit = t.ratio * TX_RMS;
+        let mut x = vec![C::ZERO; NFFT];
+        for sym in out.chunks_mut(SYM) {
+            let (prefix, body) = sym.split_at_mut(NCP);
+            for _ in 0..t.rounds {
+                for (v, s) in x.iter_mut().zip(body.iter()) {
+                    *v = C::new(s.clamp(-limit, limit), 0.0);
+                }
+                self.fft.forward(&mut x);
+                for (b, v) in x.iter_mut().enumerate() {
+                    let c = b.min(NFFT - b);
+                    *v = if (BIN0..BIN0 + NUSED).contains(&c) { v.conj() } else { C::ZERO };
+                }
+                self.fft.forward(&mut x);
+                for (s, v) in body.iter_mut().zip(x.iter()) {
+                    *s = v.re / NFFT as f32;
+                }
+            }
+            prefix.copy_from_slice(&body[NFFT - NCP..]);
+        }
+        let rms = (out.iter().map(|v| v * v).sum::<f32>() / out.len() as f32).sqrt();
+        let gain = TX_RMS * 10f32.powf(t.boost_db / 20.0) / rms;
+        out.iter_mut().for_each(|v| *v *= gain);
         out
     }
 

@@ -164,6 +164,29 @@ impl Packet {
 /// The whole sequence as audio, for the station `my_call`, and the span of
 /// samples each transmission occupies.
 pub fn transmit(my_call: &str) -> (Vec<f32>, Vec<(usize, usize)>) {
+    transmit_as(my_call, false)
+}
+
+/// Whether, in a comparing sounding, this transmission goes out with the trim
+/// of releases up to 0.6.0. A packet's first transmission and its repeat are
+/// the same bits eleven seconds apart: one of the two gets the old trim, and
+/// which one alternates from packet to packet, so that a path on its way up
+/// or down favours neither. Top-ups keep today's trim.
+pub fn before(slot: usize, part: Part) -> bool {
+    match part {
+        Part::First => slot % 2 == 1,
+        Part::Again => slot % 2 == 0,
+        _ => false,
+    }
+}
+
+/// The sequence with the two trims side by side: see `before`. A reader needs
+/// no telling to read it; it needs telling to compare.
+pub fn transmit_compared(my_call: &str) -> (Vec<f32>, Vec<(usize, usize)>) {
+    transmit_as(my_call, true)
+}
+
+fn transmit_as(my_call: &str, compare: bool) -> (Vec<f32>, Vec<(usize, usize)>) {
     let mut ofdm = Ofdm::new();
     let mut wave = vec![0f32; length()];
     let mut spans = Vec::new();
@@ -183,7 +206,7 @@ pub fn transmit(my_call: &str) -> (Vec<f32>, Vec<(usize, usize)>) {
                 let first = part.first_bit(p.level);
                 let bits: Vec<u8> = (0..payload_bits(nsym, bps)).map(|i| p.code[p.order[(first + i) % p.order.len()] as usize]).collect();
                 ofdm.arrangement = part.arrangement();
-                ofdm.trim = frame::trim(p.level);
+                ofdm.trim = if compare && before(slot, part) { frame::trim_before(p.level) } else { frame::trim(p.level) };
                 w.extend(ofdm.modulate(&encode(&header_bits(slot, part)), &bits, nsym, bps));
                 ofdm.arrangement = 0;
             }
@@ -711,6 +734,27 @@ mod tests {
         let mut y = vec![0f32; x.len()];
         crate::channel::Watterson::new(snr, 0.0, 1.0, 50 + seed, 90 + seed).process(&x, &mut y);
         y
+    }
+
+    #[test]
+    fn a_comparing_sounding_sends_both_trims_and_reads_like_any_other() {
+        let (wave, spans) = transmit_compared("W6AAA");
+        let (mut old, mut new) = (0, 0);
+        for ((item, _, _), (b, e)) in sequence().into_iter().zip(spans) {
+            let Item::Data(slot, part) = item else { continue };
+            let body = &wave[b + CHIRP_LEN..e];
+            let db = 10.0 * (body.iter().map(|v| v * v).sum::<f32>() / body.len() as f32 / (crate::TX_RMS * crate::TX_RMS)).log10();
+            let trim = if before(slot, part) { frame::trim_before(LEVELS[slot]) } else { frame::trim(LEVELS[slot]) };
+            assert!((db - trim.boost_db).abs() < 0.1, "slot {slot} {part:?}: {db} dB, wanted {}", trim.boost_db);
+            if before(slot, part) { old += 1 } else { new += 1 }
+        }
+        // One full transmission of each packet with the old trim.
+        assert_eq!((old, new), (6, 18));
+        let mut x = vec![0f32; 4000];
+        x.extend(&wave);
+        x.extend(vec![0f32; 4000]);
+        let r = analyse(&x);
+        assert!(r.slots.iter().all(|s| s.first && s.again && s.ir2 && s.chase));
     }
 
     #[test]

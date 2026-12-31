@@ -87,13 +87,19 @@ pub struct Trim {
     /// The SNR a receiver measures on a perfect path, dB: the clipping's own
     /// noise. Measured, with `cargo test --release --test trim -- --nocapture`.
     pub floor_db: f32,
+    /// Clip the 8 kHz samples themselves and leave the joins alone, as
+    /// releases up to 0.6.0 did. Kept so that a sounding can send both trims
+    /// seconds apart and a receiver can compare them.
+    pub samples: bool,
 }
 
 impl Trim {
-    pub const NONE: Trim = Trim { ratio: 0.0, rounds: 0, boost_db: 0.0, floor_db: f32::INFINITY };
-    pub const HARD: Trim = Trim { ratio: 1.6, rounds: 8, boost_db: 5.0, floor_db: 10.5 };
-    pub const GENTLE: Trim = Trim { ratio: 2.4, rounds: 4, boost_db: 3.5, floor_db: 19.0 };
-    pub const LIGHT: Trim = Trim { ratio: 3.0, rounds: 4, boost_db: 2.0, floor_db: 29.5 };
+    pub const NONE: Trim = Trim { ratio: 0.0, rounds: 0, boost_db: 0.0, floor_db: f32::INFINITY, samples: false };
+    pub const HARD: Trim = Trim { ratio: 1.6, rounds: 8, boost_db: 5.0, floor_db: 10.5, samples: false };
+    pub const HARD_BEFORE: Trim = Trim { ratio: 1.5, rounds: 8, boost_db: 3.5, floor_db: 10.85, samples: true };
+    pub const GENTLE_BEFORE: Trim = Trim { ratio: 2.2, rounds: 4, boost_db: 2.0, floor_db: 19.1, samples: true };
+    pub const GENTLE: Trim = Trim { ratio: 2.4, rounds: 4, boost_db: 3.5, floor_db: 19.0, samples: false };
+    pub const LIGHT: Trim = Trim { ratio: 3.0, rounds: 4, boost_db: 2.0, floor_db: 29.5, samples: false };
     /// Most that taking the clipping's noise out may add to a measurement, dB.
     /// Close to the floor a few tenths of a dB of error in the measurement
     /// would otherwise become many dB.
@@ -122,6 +128,15 @@ pub fn trim(level: usize) -> Trim {
         Trim::HARD
     } else {
         Trim::GENTLE
+    }
+}
+
+/// The trim releases up to 0.6.0 gave a data transmission at `level`.
+pub fn trim_before(level: usize) -> Trim {
+    match trim(level) {
+        Trim::HARD => Trim::HARD_BEFORE,
+        Trim::GENTLE => Trim::GENTLE_BEFORE,
+        _ => Trim::NONE,
     }
 }
 

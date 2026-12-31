@@ -159,6 +159,7 @@ def main():
     ap.add_argument("receivers", nargs="*", help="host or host:port; default, those in docs/receivers.md")
     ap.add_argument("--survey", action="store_true", help="measure the receivers on WWV (freq 4999, 9999 or 14999) instead of reading a sounding")
     ap.add_argument("--tone", action="store_true", help="record and read the tone (ratchet-modem --tone) in place of a sounding")
+    ap.add_argument("--compare", action="store_true", help="send the sounding with the two peak trims side by side (ratchet-modem --sound --compare) and say how each did: each packet goes once with today's trim and once with 0.6.0's, eleven seconds apart")
     ap.add_argument("--both", action="store_true", help="record and read the tone and then the sounding (ratchet-modem --tone --sound)")
     ap.add_argument("--message", metavar="FILE", help="experimental: send FILE one way as pieces (ratchet-modem --message), then pool every receiver's recording and say whether the message came out whole. With --tone, the tone goes first")
     ap.add_argument("--level", type=int, default=1, help="with --message: the level its pieces are sent at (default 1)")
@@ -201,11 +202,11 @@ def main():
                 print(line)
         sent, reads = int(asked.stdout.strip().splitlines()[-1]), (("tone",) if a.tone else ())
     elif a.both:
-        sent, flags, reads = TONE + 2 + SOUNDING, "--tone --sound", ("tone", "sound")
+        sent, flags, reads = TONE + 2 + SOUNDING, "--tone --sound" + (" --compare" if a.compare else ""), ("tone", "sound")
     elif a.tone:
         sent, flags, reads = TONE, "--tone", ("tone",)
     else:
-        sent, flags, reads = SOUNDING, "--sound", ("sound",)
+        sent, flags, reads = SOUNDING, "--sound" + (" --compare" if a.compare else ""), ("sound",)
     seconds = a.seconds or (20 if a.survey else sent + 24)
     # A receiver shows its owner who is connected, and some ask for it before they serve audio.
     user = a.user or input("Your call sign (the receivers' owners see who connects): ").strip()
@@ -293,6 +294,7 @@ def main():
 
     print()
     heard = []
+    trims = [0, 0]
     for j in jobs:
         where = f"{j['host']}:{j['port']}"
         if not j.get("ok") or not os.path.exists(j["wav"]):
@@ -314,6 +316,8 @@ def main():
         args = [modem]
         for what in reads:
             args += [f"--{what}-read", j["wav"]]
+        if a.compare and "sound" in reads:
+            args.append("--compare")
         out = subprocess.run(args, capture_output=True, text=True).stdout
         open(j["wav"][:-4] + ".txt", "w").write(out)
         lines = []
@@ -333,9 +337,16 @@ def main():
                 lines.append(f"sounding heard, {call.group(1) if call else '?'}")
                 for name in ("discard and resend", "Chase combining", "incremental redundancy"):
                     lines.append(f"  {name:24} {rates.get(name, '?')}")
+                both = re.search(r"^compared: 0\.6\.0's trim (\d) of \d, today's trim (\d) of \d", out, re.M)
+                if both:
+                    lines.append(f"  decoded from one transmission: 0.6.0's trim {both.group(1)}, today's trim {both.group(2)}")
+                    trims[0] += int(both.group(1))
+                    trims[1] += int(both.group(2))
         print(f"{where:28} {lines[0]}")
         for line in lines[1:]:
             print(f"{'':28} {line}")
+    if a.compare and not a.survey and not a.message:
+        print(f"\nAll receivers, packets decoded from one transmission: 0.6.0's trim {trims[0]}, today's trim {trims[1]}")
     if a.message and heard:
         # Every recording together: what one receiver missed another may hold.
         got = os.path.join(a.out, f"MSG.{stamp}.received")

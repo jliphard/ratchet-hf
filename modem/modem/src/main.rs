@@ -58,6 +58,7 @@ struct Args {
     host_port: Option<u16>,
     sound: bool,
     sound_read: Option<String>,
+    compare: bool,
     tone: bool,
     tone_read: Option<String>,
     tone_swapped: bool,
@@ -124,6 +125,9 @@ fn usage() -> ! {
          \x20                    recording, from any receivers and any runs: what they\n\
          \x20                    hold is pooled, and a message that comes out whole is\n\
          \x20                    written to --message-out FILE, or message-ID.bin\n\
+         --compare            with --sound: send each packet's first transmission and its\n\
+         \x20                    repeat with different peak trims, today's and 0.6.0's, to\n\
+         \x20                    compare them on one path. With --sound-read: say how each did\n\
          --sound-read FILE    read a recording of a sounding, a WAV file from any\n\
          \x20                    receiver: says which packets got through and what each\n\
          \x20                    way of repeating would have delivered\n\
@@ -198,6 +202,7 @@ fn parse() -> Args {
         host_port: None,
         sound: false,
         sound_read: None,
+        compare: false,
         tone: false,
         tone_read: None,
         tone_swapped: false,
@@ -270,6 +275,7 @@ fn parse() -> Args {
             "--quiet" => a.quiet = true,
             "--test" => a.test = true,
             "--sound" => a.sound = true,
+            "--compare" => a.compare = true,
             "--sound-read" => a.sound_read = Some(val()),
             "--tone" => a.tone = true,
             "--tone-swapped" => {
@@ -769,16 +775,17 @@ fn run_sound(a: &Args) -> std::io::Result<()> {
     }
     if a.sound {
         let at = if wave.is_empty() { 0 } else { wave.len() + 2 * FS };
-        let (w, s) = sound::transmit(&my);
+        let (w, s) = if a.compare { sound::transmit_compared(&my) } else { sound::transmit(&my) };
         wave.resize(at, 0.0);
         wave.extend(w);
         spans.extend(s.iter().map(|&(b, e)| (at + b, at + e)));
         lines.extend(sound::sequence().iter().map(|item| match item.0 {
             sound::Item::Id => format!("identification, {my}"),
             sound::Item::Data(slot, part) => format!(
-                "level {:2}, {}",
+                "level {:2}, {}{}",
                 sound::LEVELS[slot],
-                ["first transmission", "top-up 1", "top-up 2", "repeat"][part as usize]
+                ["first transmission", "top-up 1", "top-up 2", "repeat"][part as usize],
+                if a.compare && sound::before(slot, part) { ", trimmed as 0.6.0 did" } else { "" }
             ),
         }));
     }
@@ -980,7 +987,7 @@ fn tone_read(path: &str) -> std::io::Result<()> {
 }
 
 /// Reads a recording of a sounding and says what it shows.
-fn sound_read(path: &str) -> std::io::Result<()> {
+fn sound_read(path: &str, compare: bool) -> std::io::Result<()> {
     let bytes = std::fs::read(path)?;
     let samples = wav_samples(&bytes).map_err(|why| std::io::Error::other(format!("{path}: {why}")))?;
     let r = sound::analyse(&samples);
@@ -1037,6 +1044,24 @@ fn sound_read(path: &str) -> std::io::Result<()> {
     println!("top-ups. Air time counts the pause and acknowledgement a session spends after each");
     println!("transmission. A session would also pick its speed from what it measures, which a");
     println!("sounding does not: this compares the ways of repeating, not the whole modem.");
+    if compare {
+        // Each packet's first transmission and its repeat are the same bits
+        // eleven seconds apart, one trimmed each way.
+        println!();
+        println!("The two trims, each packet sent once with each, eleven seconds apart (--compare):");
+        println!("level  0.6.0's trim  today's trim   sent first");
+        let (mut old, mut new) = (0, 0);
+        for (slot, s) in r.slots.iter().enumerate() {
+            let first_old = sound::before(slot, sound::Part::First);
+            let (o, n) = if first_old { (s.first, s.again) } else { (s.again, s.first) };
+            old += o as usize;
+            new += n as usize;
+            println!("{:4}      {}           {}          {}", s.level, yn(o), yn(n), if first_old { "0.6.0's" } else { "today's" });
+        }
+        println!("compared: 0.6.0's trim {old} of {}, today's trim {new} of {}", r.slots.len(), r.slots.len());
+        println!("Each packet decoded from that one transmission alone. The strengths in the first table");
+        println!("are worked out for today's trim, and read 1.5 to 2 dB low for 0.6.0's.");
+    }
     Ok(())
 }
 
@@ -1051,7 +1076,7 @@ fn main() -> std::io::Result<()> {
             if a.tone_read.is_some() {
                 println!();
             }
-            sound_read(path)?;
+            sound_read(path, a.compare)?;
         }
         return Ok(());
     }
