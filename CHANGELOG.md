@@ -4,6 +4,10 @@ All notable changes to Ratchet are recorded here. The project was called Braza u
 
 ## 0.7.0 (2026-12-31)
 
+### Downloads
+
+- No zip is built for Macs with an Intel chip from this release on. The program still builds there from source
+
 ### The envelope trimmed, between the samples: 1 to 2 dB for every level
 
 This changes the transmitted signal. A first form went through the radio and was found wanting; the final form went through it the same evening and did what was predicted. Two days later it was compared with 0.6.0's trim on the air, and came out ahead.

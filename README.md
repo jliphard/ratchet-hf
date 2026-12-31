@@ -62,7 +62,6 @@ This is the longer version of the section above: from nothing to a working stati
 |---|---|
 | Windows | `windows` |
 | Mac with an Apple chip (2020 or later) | `macos-arm64` |
-| Mac with an Intel chip | `macos-x86_64` |
 | Linux | `linux-x86_64` |
 
 **2. Let it run.** The programs aren't signed, so your computer will object once. Open a terminal in the unpacked folder (on Windows, type `cmd` in the folder window's address bar).
