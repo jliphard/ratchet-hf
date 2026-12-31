@@ -17,7 +17,9 @@ This changes the transmitted signal and will be 0.7.0. A first form went through
 - A sounding from the new sender read the same in the 0.6.0 reader as in the new one, and a 0.6.0 sounding reads in the new one
 - The final form through the TX-500 on 29 December, one sounding recorded on the HackRF beside it: the envelope's peak over average, taken as the level passed one time in ten thousand, was 6.9 dB for the slow levels against 8.4 dB for 0.6.0 on 26 December, and 10.2 dB for 16-QAM against 12.4 dB. The digital waveform predicted 6.8 and 10.1 dB. Power beyond the carriers was the same to within half a decibel. All 24 transmissions decoded
 - In the first attempt's recording the 16-QAM transmissions measured about 21 dB where 0.6.0's measured 27 to 29 dB. With the final form they measured 24 to 26 dB, so that was the first waveform's higher peaks in the transmitter and not the recording
-- Still to do: the same half hour on a weak path with 0.6.0 and this build in turn, to see the 1 to 2 dB in packets decoded
+- A first try at that comparison, 30 December on 7.113 MHz around sunset, six soundings alternating this build and 0.6.0, read at Mojave: this build delivered 3 and 2 packets, 0.6.0 delivered 4 and 2, and the last sounding of each found nothing. The path fell by more than 20 dB in those twelve minutes, so the counts say nothing about 1.5 dB. Two packets of this build decoded alone at measured strengths below what 0.6.0 needs for them, level 0 at −11.7 dB and level 1 at −9.4 dB; that is what the change predicts, and two packets do not show it
+- Those were the first Ratchet packets decoded on 40 m. Lamont, Alberta, 1,950 km, found 21 of 26 chirps in one of the soundings and no data
+- Still to do: the same comparison on a path that holds steady for half an hour
 - Five tests sat at a signal strength where the old sender just struggled; each moved down 1.5 dB to stay on the hard case
 - Protocol section 9.1 gives the procedure and the new table
 
