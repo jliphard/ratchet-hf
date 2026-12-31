@@ -2,11 +2,11 @@
 
 All notable changes to Ratchet are recorded here. The project was called Braza up to release 0.3.0, and entries from that time keep the names then in use. Versions below 1.0 make no promise of compatibility: the protocol and the interfaces will change.
 
-## Unreleased
+## 0.7.0 (2026-12-31)
 
 ### The envelope trimmed, between the samples: 1 to 2 dB for every level
 
-This changes the transmitted signal and will be 0.7.0. A first form went through the radio and was found wanting; the final form went through it the same evening and did what was predicted. Neither has been compared with 0.6.0 on a weak path yet.
+This changes the transmitted signal. A first form went through the radio and was found wanting; the final form went through it the same evening and did what was predicted. Two days later it was compared with 0.6.0's trim on the air, and came out ahead.
 
 - The peak trim clipped the 8 kHz samples. Two things got past it. The peaks that reach the transmitter fall between the samples as often as on them. And a sideband transmitter's power follows the envelope, the signal and its quadrature together, which can peak where the signal itself does not
 - First attempt: clip the signal at four times the sample rate and smooth the joins between symbols. On paper the signal's own peak fell from 8.5 to 6.25 dB over average for the slowest level, and the boost went from 3.5 to 6.0 dB. Sent through the TX-500 and recorded on the HackRF beside it on 29 December, the peak over average was 7.9 dB against 8.4 dB for 0.6.0: a gain of half a decibel, not two. The recording was right and the measure was wrong. The envelope of that waveform peaks at 8.4 dB, 2 dB above its samples. That one sounding went out with envelope peaks about 2 dB higher than 0.6.0's
@@ -21,7 +21,8 @@ This changes the transmitted signal and will be 0.7.0. A first form went through
 - Those were the first Ratchet packets decoded on 40 m. Lamont, Alberta, 1,950 km, found 21 of 26 chirps in one of the soundings and no data
 - For that comparison on a path that will not hold still, `--sound --compare` sends the two trims side by side: each packet's first transmission and its repeat, the same bits eleven seconds apart, go out one with each trim, and which goes first alternates from packet to packet. `--sound-read --compare` and `tools/sound-listen --compare` count what decoded from each. In simulation at a path strength of −4 dB, thirty such soundings decoded 49 packets with 0.6.0's trim and 65 with today's on slow fading, and 62 and 72 on fast; at −10 dB, 17 and 16. It takes many soundings on a marginal path to show
 - First use on the air, 30 December on 7.113 MHz after dark: four comparing soundings read at Creswell, Oregon, the southern California mountains and western Montana, eleven readings and 66 pairs of transmissions. The paths were weaker than a tone beforehand had suggested and only ten transmissions decoded alone: six with 0.6.0's trim, four with today's. Too few to tell the trims apart either way; the simulation gives 17 against 16 from thirty soundings on a path that weak
-- Still to do: the comparison on a path strong enough to put levels 1 to 4 near their thresholds, where the simulation shows a gap
+- The comparison on a path of the right strength, 31 December on 14.108 MHz in late morning: thirteen comparing soundings read at Lake Chelan (tone beforehand +5.2 dB) and western Montana (+3.7 dB), 156 pairs of transmissions. Decoded from one transmission: 71 with 0.6.0's trim, 79 with today's. Levels 0 and 1 came through either way, 24 and 24, 24 and 25 of 26. The difference is at the levels on their thresholds: level 2, 16 against 21; level 4, 6 against 9
+- Pair by pair, the same bits eleven seconds apart: 68 pairs decoded with both trims and 74 with neither. Of the 14 that decoded with one only, 11 were today's trim and 3 were 0.6.0's. If the trims were equal, a split that lopsided or more would turn up about one time in thirty-five. That is the first evidence from the air that the change helps, and it is one morning on one band
 - Five tests sat at a signal strength where the old sender just struggled; each moved down 1.5 dB to stay on the hard case
 - Protocol section 9.1 gives the procedure and the new table
 
