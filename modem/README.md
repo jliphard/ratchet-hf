@@ -2,7 +2,7 @@
 
 Two modems and a simulated ionosphere, all running on one computer. One modem sends a file or a stream of bytes; the other receives it after the signal has been through fading, multipath and noise.
 
-This is a test bed for hybrid ARQ, of our own design. It is not compatible with any other modem and is not ready for use on the air. See [../docs/protocol.md](../docs/protocol.md) for what it transmits and [../docs/interface.md](../docs/interface.md) for how to connect to it.
+This is a test bed for hybrid ARQ, of our own design. It is not compatible with any other modem, and is an experiment and not a finished program. See [../docs/protocol.md](../docs/protocol.md) for what it transmits and [../docs/interface.md](../docs/interface.md) for how to connect to it.
 
 ## Layout
 
@@ -72,7 +72,7 @@ Each modem prints the input level every five seconds, so silence in the log mean
 
 [../docs/testing-on-air.md](../docs/testing-on-air.md) is the guide for testers, with programs to download and one command to run. What follows is the longer way round.
 
-Nobody has done this yet. If you have two stations, or a friend with one, this is the measurement the project most lacks, and we would like your logs. Ratchet is an experiment: stay at the radio at both ends, keep to frequencies where your licence allows attended data under 2 kHz wide, and keep clear of the sub-bands used by automatic mail stations.
+One station has sent soundings and messages to distant receivers; two stations have not yet held a session on the air. If you have two stations, or a friend with one, this is the measurement the project most lacks, and we would like your logs. Ratchet is an experiment: stay at the radio at both ends, keep to frequencies where your licence allows attended data under 2 kHz wide, and keep clear of the sub-bands used by automatic mail stations.
 
 ```
 cargo build --release -p ratchet-modem --features soundcard
@@ -90,7 +90,7 @@ target/release/ratchet-modem --role send --mycall W6AAA --call K7BBB --send hell
 
 The two radios need not be tuned exactly alike: in a session the modem measures how far apart they are, up to about 100 Hz, and allows for it. The transmit level needs setting by hand so that the radio's ALC stays idle. Set the radio's own time-out timer as a second guard on the transmitter. Please open an issue with both stations' output, whatever happens.
 
-Keying is tested against a stand-in for `rigctld` (`python3 ptt_test.py`) and not against a radio.
+Keying is tested against a stand-in for `rigctld` (`python3 ptt_test.py`), and has been used on the air through `rigctld` with one radio, a Lab599 TX-500MP.
 
 ## Tests
 
@@ -174,6 +174,6 @@ With the receiver as it now stands, learning adds little in the simulated room a
 
 ## Limits
 
-- Nothing has been tried with a radio. Keying and device selection exist but have only met stand-ins.
-- Two radios tuned apart are allowed for in sessions, up to about 100 Hz, in simulation only. The two sound devices' sample rates are assumed to agree.
+- One radio has been tried, a Lab599 TX-500MP, sending one way. A session between two radios has not.
+- Two radios tuned apart are allowed for in sessions, up to about 100 Hz, in simulation only; one-way recordings up to about 390 Hz off have been read. The two sound devices' sample rates are assumed to agree.
 - The code is a convolutional code. A turbo or LDPC code would shift every threshold down.

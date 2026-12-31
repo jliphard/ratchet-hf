@@ -118,7 +118,19 @@ Some of what we learned on the way surprised us:
 - Repeating the same bits on the same carriers wastes the repeat when a narrow signal is interfering. Moving them on each repeat raised throughput there by up to 85%.
 - When part of the band is jammed, the fast lightly protected speeds fail where a slower heavily protected one gets through, and a link that picks its speed from one signal-to-noise figure can't know that.
 
-These figures are from simulation. The first soundings over a real path, ten of them on one morning, agree in kind: adding a failed copy to its repeat delivered 32 of 60 packets where discarding delivered 27. Top-ups did no better than discarding there, which the simulation did not predict. Ten soundings is few, and that's why the tests above matter.
+These figures are from simulation. The first soundings over a real path, ten of them on one morning, agree in kind: adding a failed copy to its repeat delivered 32 of 60 packets where discarding delivered 27. Top-ups did no better than discarding there. A simulation of that morning's slow fading now shows the same thing, and why: a top-up sent two seconds after a failure meets the fade that caused it. Ten soundings is few, and that's why the tests above matter.
+
+What the air has taught us since is mostly about the transmitter:
+
+- A radio's power follows the envelope of the audio it is given, which peaks higher than the audio's own samples do. Trimming the samples, as we first did, left 2 dB on the table and once sent peaks 2 dB higher than we meant. Trimming the envelope gave every speed 1 to 2 dB more reach. Sent side by side on one path, eleven seconds apart, the new form decoded where the old did not in 11 pairs and the reverse in 3.
+- A low-power station's antenna decides which bands exist for it. Ours, a short vertical, reaches 1,200 km on 20 m by day and has never had a packet decoded on 80 m.
+- A battery that sags, an antenna left tuned for another band, and a sound card that drops off the USB bus each cost an evening. The setup command for our radio can now check for each before a test.
+
+## An experiment: a message that finishes when it can
+
+HF paths open and close. A session that loses its path has to be picked up again by both ends, on a frequency both can still use. We are trying something different for the case where the sender cannot know what arrived: cut a message into numbered pieces, each a mixture of its blocks, such that any sufficient set rebuilds it. Then it does not matter which pieces got through, or which receiver heard them, or whether they came today or tomorrow.
+
+A 991-byte text sent this way on 14.108 MHz was rebuilt 1,180 km away from the six pieces that arrived out of fourteen; sent block by block, the same transmissions would have left it one block short. Sent again at the slowest speed in two runs twenty minutes apart, it was rebuilt from pieces of both. `--message` and `--message-read` do this now, and section 14.9 of [the protocol](docs/protocol.md) says how. It is early, it is one-way, and it may change.
 
 ## Going deeper
 
@@ -129,7 +141,7 @@ These figures are from simulation. The first soundings over a real path, ten of 
 - [Open questions](ROADMAP.md): what we'd like to find out next, and where help is welcome.
 - [The changelog](CHANGELOG.md): what changed and what we got wrong, in order.
 
-The modem is about 8,000 lines of Rust, tests included, and depends on nothing but a sound-card library. To build it: install Rust from <https://rustup.rs>, then `cargo build --release -p ratchet-modem --features soundcard` in the `modem` folder.
+The modem is about 12,000 lines of Rust, tests included, and depends on nothing but a sound-card library. To build it: install Rust from <https://rustup.rs>, then `cargo build --release -p ratchet-modem --features soundcard` in the `modem` folder.
 
 ## What Ratchet is not
 
