@@ -2,6 +2,15 @@
 
 All notable changes to Ratchet are recorded here. The project was called Braza up to release 0.3.0, and entries from that time keep the names then in use. Versions below 1.0 make no promise of compatibility: the protocol and the interfaces will change.
 
+## Unreleased
+
+### A longer antenna, and the first packets on 80 m
+
+- The project's station changed its antenna on 31 December, from an 18-foot vertical to a 60-foot wire as an inverted V. Its tone at a receiver in San Jose, close by, went from −17.0 to +10.1 dB on 7.113 MHz and from −14.3 to +5.0 dB on 3.587 MHz, against readings from the evening before. At 430 km on 7 MHz it read −0.3 dB both times, and at 1,180 km it was weaker. A short vertical sends little upward and radiates poorly on the low bands; it had been reaching 1,200 km on 14 MHz and almost nothing nearby
+- An hour before sunset that day, Point Reyes decoded packets on 3.587 MHz in each of three soundings: the first Ratchet data on 80 m. Levels 0, 1 and 2 decoded from one transmission every time and level 4, 881 bytes, once. With top-ups, five of one sounding's six packets were delivered, a 1,328-byte packet at 16-QAM among them
+- San Jose on the same band faded by 20 dB in ten minutes as the sun went down, so a receiver that near is not a steady path
+- These were comparing soundings. With four more on 7.113 MHz read at Mojave and Creswell, the pairs decoded with one trim only came to 6 for today's and 2 for 0.6.0's. Added to the morning's 11 and 3, that is 17 to 5 over one day, which equal trims would give about one time in 120
+
 ## 0.7.0 (2026-12-31)
 
 ### Downloads
