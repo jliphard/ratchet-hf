@@ -135,3 +135,56 @@ fn the_steps_are_five_notes_and_an_identification() {
     }
     assert!(wave.len() < 16 * fs, "under a quarter of a minute: {:.1} s", wave.len() as f32 / fs as f32);
 }
+
+/// A radioteletype signal: two frequencies 170 Hz apart, 45 changes a
+/// second, as loud as `amp`, keyed from `from` to `to` seconds.
+fn teletype(len: usize, mark_hz: f32, amp: f32, from: usize, to: usize, seed: u64) -> Vec<f32> {
+    let mut state = seed | 1;
+    let mut bit = false;
+    let mut phase = 0f32;
+    (0..len)
+        .map(|n| {
+            if n % (FS / 45) == 0 {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                bit = state & 1 == 1;
+            }
+            phase += 2.0 * std::f32::consts::PI * (mark_hz + if bit { 170.0 } else { 0.0 }) / FS as f32;
+            if (from * FS..to * FS).contains(&n) { amp * phase.sin() } else { 0.0 }
+        })
+        .collect()
+}
+
+/// Two teletype stations 800 Hz apart, one sending for five seconds and then
+/// the other: the shape of the tone, 400 Hz below where the tone would be.
+fn two_stations(len: usize, seed: u64) -> Vec<f32> {
+    let a = teletype(len, 700.0, 20.0, 9, 14, seed);
+    let b = teletype(len, 1500.0, 20.0, 14, 19, seed + 50);
+    a.iter().zip(&b).map(|(x, y)| x + y).collect()
+}
+
+#[test]
+fn another_stations_signal_is_not_taken_for_the_tone() {
+    // What happened on 3.587 MHz on 31 December 2026: teletype 40 to 50 dB
+    // above the noise, coming and going, and six receivers reported a tone
+    // 50 to 450 Hz from where one was sent. With no tone sent, none is
+    // reported; with a weak tone sent, it is the tone that is found, where it
+    // was sent, and not the stronger signal beside it.
+    for seed in [21u64, 22, 23, 24] {
+        let mut quiet = through(&vec![0f32; transmit("W6AAA").0.len()], -20.0, 0.0, 0.0, seed);
+        let other = two_stations(quiet.len(), seed);
+        for (v, t) in quiet.iter_mut().zip(&other) {
+            *v += t;
+        }
+        if let Some(t) = analyse(&quiet).tone {
+            panic!("seed {seed}: a tone was claimed where none was sent, {} Hz off at {} dB", t.offset_hz, t.snr_db);
+        }
+        let mut busy = through(&transmit("W6AAA").0, -20.0, 0.0, 1.0, seed);
+        for (v, t) in busy.iter_mut().zip(&other) {
+            *v += t;
+        }
+        let t = analyse(&busy).tone.unwrap_or_else(|| panic!("seed {seed}: the tone was lost under the other signal"));
+        assert!((t.offset_hz - 1.0).abs() < 1.0, "seed {seed}: found {} Hz off", t.offset_hz);
+    }
+}

@@ -205,6 +205,11 @@ const STEADY: f32 = 0.3;
 /// frequency is while the other note lasts, and than both are just before
 /// and after: which is what tells it from a carrier that is simply there.
 const CONTRAST: f32 = 3.0;
+/// How far to either side a note is compared with, in bins of about 1 Hz.
+const BESIDE: [usize; 2] = [8, 12];
+/// How many times stronger than that a note must be when it is found far
+/// from where it was sent.
+const SHARP_FAR: f32 = 10.0;
 
 fn hann(n: usize, len: usize) -> f32 {
     0.5 - 0.5 * (2.0 * std::f32::consts::PI * n as f32 / len as f32).cos()
@@ -300,7 +305,12 @@ pub fn analyse(s: &[f32]) -> Report {
         v.sort_by(|a, b| a.partial_cmp(b).unwrap());
         v[inside / 2]
     };
-    let mut best: Option<(f32, usize, usize, [f32; 2])> = None;
+    // The strongest find near where the notes were sent, and the strongest
+    // further out. One near is believed before one further out, however
+    // strong that is: another station's signal can be 30 dB above a weak
+    // tone, and among the hundreds of places looked at out there some part
+    // of it will now and then rise and fall as the two notes do.
+    let mut bests: [Option<(f32, usize, usize, [f32; 2])>; 2] = [None, None];
     // The same shift for both notes: they left one transmitter and arrived
     // at one receiver.
     for k in 1..width - 1 {
@@ -310,6 +320,7 @@ pub fn analyse(s: &[f32]) -> Report {
             r.best_db = r.best_db.max(10.0 * (both.max(1e-3) / 2.0).log10());
             let near = (k as f32 - 1.0 - reach as f32).abs() * bin <= NEAR_HZ;
             let need = if near { BOTH_NEAR } else { BOTH_FAR };
+            let best = &mut bests[!near as usize];
             if on[0] < EACH || on[1] < EACH || both < need || best.is_some_and(|b| both <= b.0) {
                 continue;
             }
@@ -337,12 +348,32 @@ pub fn analyse(s: &[f32]) -> Report {
             if sides == 0 {
                 continue;
             }
-            if on[0].min(on[1]) > CONTRAST * worst.max(0.0) {
-                best = Some((both, k, t0, on));
+            if on[0].min(on[1]) <= CONTRAST * worst.max(0.0) {
+                continue;
+            }
+            // And a note is one frequency. A keyed or modulated signal has
+            // as much a few hertz to either side; a tone, even one the path
+            // has smeared, does not.
+            let mut beside = 0f32;
+            for d in BESIDE {
+                for kk in [k.checked_sub(d), Some(k + d)].into_iter().flatten() {
+                    if kk >= 1 && kk + 1 < width {
+                        beside = beside.max(mean(0, kk, t0, t0 + inside).unwrap()).max(mean(1, kk, t0 + step, t0 + step + inside).unwrap());
+                    }
+                }
+            }
+            // Beside a weak note there is only noise, which by chance can
+            // stand a third as high; what is asked there is that nothing
+            // beside it would pass for a note itself.
+            // Far from where it was sent, more is asked: a keyed signal has
+            // peaks of its own a few times higher than what lies beside them.
+            let sharp = if near { CONTRAST } else { SHARP_FAR };
+            if beside < (both / 2.0 / sharp).max(EACH) {
+                *best = Some((both, k, t0, on));
             }
         }
     }
-    let Some((_, k, t0, on)) = best else {
+    let Some((_, k, t0, on)) = bests[0].or(bests[1]) else {
         return r;
     };
     // Found. Measure each note on the stretch it fills. Under a Hann window

@@ -122,7 +122,7 @@ These figures are from simulation. The first soundings over a real path, ten of 
 
 What the air has taught us since is mostly about the transmitter:
 
-- A radio's power follows the envelope of the audio it is given, which peaks higher than the audio's own samples do. Trimming the samples, as we first did, left 2 dB on the table and once sent peaks 2 dB higher than we meant. Trimming the envelope gave every speed 1 to 2 dB more reach. Sent side by side on one path, eleven seconds apart, the new form decoded where the old did not in 11 pairs and the reverse in 3.
+- A radio's power follows the envelope of the audio it is given, which peaks higher than the audio's own samples do. Trimming the samples, as we first did, left 2 dB on the table and once sent peaks 2 dB higher than we meant. Trimming the envelope gave every speed 1 to 2 dB more reach. Sent side by side, eleven seconds apart, over two days on three bands, the new form decoded where the old did not in 26 pairs and the reverse in 16, with nearly all of the difference at the middle speeds.
 - A low-power station's antenna decides which bands exist for it. Ours, a short vertical, reaches 1,200 km on 20 m by day and has never had a packet decoded on 80 m.
 - A battery that sags, an antenna left tuned for another band, and a sound card that drops off the USB bus each cost an evening. The setup command for our radio can now check for each before a test.
 

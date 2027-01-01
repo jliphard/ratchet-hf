@@ -9,7 +9,31 @@ All notable changes to Ratchet are recorded here. The project was called Braza u
 - The project's station changed its antenna on 31 December, from an 18-foot vertical to a 60-foot wire as an inverted V. Its tone at a receiver in San Jose, close by, went from −17.0 to +10.1 dB on 7.113 MHz and from −14.3 to +5.0 dB on 3.587 MHz, against readings from the evening before. At 430 km on 7 MHz it read −0.3 dB both times, and at 1,180 km it was weaker. A short vertical sends little upward and radiates poorly on the low bands; it had been reaching 1,200 km on 14 MHz and almost nothing nearby
 - An hour before sunset that day, Point Reyes decoded packets on 3.587 MHz in each of three soundings: the first Ratchet data on 80 m. Levels 0, 1 and 2 decoded from one transmission every time and level 4, 881 bytes, once. With top-ups, five of one sounding's six packets were delivered, a 1,328-byte packet at 16-QAM among them
 - San Jose on the same band faded by 20 dB in ten minutes as the sun went down, so a receiver that near is not a steady path
-- These were comparing soundings. With four more on 7.113 MHz read at Mojave and Creswell, the pairs decoded with one trim only came to 6 for today's and 2 for 0.6.0's. Added to the morning's 11 and 3, that is 17 to 5 over one day, which equal trims would give about one time in 120
+- After dark the same evening, six more soundings on 3.587 MHz. Point Reyes delivered five of six packets in one of them, 2,956 bytes and a 1,328-byte packet at 16-QAM among them, at about 440 bit/s: the most from any sounding on any band. Discarding failed copies would have delivered three packets and 110 bit/s from the same transmissions. In the next sounding but one, four packets decoded from their first transmissions and all three ways of repeating gave 270 bit/s
+- The southern California mountains, 550 km, decoded one packet and Mojave, 430 km, one by top-ups: the first data on 80 m beyond the nearest receivers
+- The tone on 3.587 MHz at 18:34 local time, against the vertical at 18:32 the evening before: Point Reyes +9.2 dB against −8.2, San Jose −0.1 against −14.3, Washoe Valley −14.1 against −22.2, the southern California mountains −5.5 against −11.1, Creswell −11.9 against −19.3, Mojave −10.5 both times, western Montana −17.4 against −14.9. Two evenings, so the middle distances are better by several decibels and no closer than that
+- The close receivers swung by 5 to 10 dB from one reading to the next all evening and did not fade out after sunset. A tone read minutes before a sounding was a poor guide to it
+
+### The two trims, counted over everything
+
+- Every comparing sounding so far, at every receiver: 34 soundings on 30 and 31 December on 3.6, 7 and 14 MHz. Of the pairs that decoded with one trim only, 26 were today's and 16 were 0.6.0's. Equal trims would do that or better for today's about one time in twelve
+- An earlier entry gave 17 to 5 and one time in 120. That left out the four soundings of 30 December, which went 3 to 5 the other way, and stopped before the evening of the 31st, which went 3 to 4. Counted whole, the evidence is weaker than that entry said
+- By level it is less even than the total. At levels 0 and 1: 12 pairs for today's trim, 11 for 0.6.0's. At levels 2 and 4: 14 and 4. That split was looked for after the count and not before, so it is a thing to test and not a result. If it holds, the slowest levels are limited by something the trim does not touch, and finding the transmission at all is the likely candidate
+- On 20 m in the morning, where levels 2 and 4 sat on their thresholds, it was 12 to 4. On 80 m after dark, where the path was either strong or in a deep fade, 3 to 4
+
+### The tone reader took another station for the tone
+
+- On 3.587 MHz on the evening of 31 December a teletype station came up 40 to 50 dB above the noise, and the reader reported a tone at six receivers, 12 to 447 Hz from where one was sent and as strong as +14 dB, one of them in Vermont. At Point Reyes the real tone was there, at −1.5 dB and 0.7 Hz off, and the reader passed over it for a stronger stretch of the other signal
+- Two changes. A tone found within 25 Hz of where it was sent is now believed before one found further out, however strong that one is. And a note has to be one frequency: what lies 8 and 12 Hz to either side must be well below it, three times below near where it was sent and ten times below further out. A keyed signal fails that; a tone smeared by the path passes
+- Read again, all six false tones are gone and Point Reyes reads the real one. Of 48 other tones in a sample of recordings from five days and three bands, 47 read as before. The one lost was a 14-second recording with a wide signal across it
+- The guide said the reader had never claimed a tone in a recording that held none. That is no longer true and the sentence is changed
+- `tools/sound-listen` now also compares the receivers with each other: one transmitter arrives everywhere the same few hertz off, and a tone elsewhere is named as another station's
+
+### A radio left on the wrong frequency
+
+- The station's radio was left in another mode after listening, a tone run sent nothing, and on going back to its data mode the radio returned to 7.074 MHz, where it had last been used in that mode. The next run would have transmitted there had it not been told to run the preflight
+- `tools/sound-listen --transmit` now runs `tools/preflight` in a short form before every transmission, asked or not, wherever an earlier preflight set the station up (its `rigctld` is still running). It checks the sound card, the levels, and the radio's mode and frequency, and leaves out the filter measurement. `--no-preflight` skips it
+- The receivers are now named by place and distance in what `sound-listen` prints, from `docs/receivers.md`
 
 ## 0.7.0 (2026-12-31)
 

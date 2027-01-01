@@ -104,6 +104,20 @@ def listed_receivers():
     return re.findall(r"`https?://([^`/\s]+)/?`", text)
 
 
+def places():
+    """Where each receiver in docs/receivers.md is, and how far: "host:port" -> "Mojave Desert, California, 430 km"."""
+    try:
+        text = open(os.path.join(REPO, "docs", "receivers.md"), encoding="utf-8").read()
+    except OSError:
+        return {}
+    out = {}
+    for where, addr, km in re.findall(r"^\|\s*([^|]+?)\s*\|\s*`https?://([^`/\s]+)/?`\s*\|\s*([\d,]+ km)?", text, re.M):
+        host, port = host_port(addr)
+        where = where.split(" (")[0]
+        out[f"{host}:{port}"] = f"{where}, {km}" if km else where
+    return out
+
+
 def host_port(r):
     r = re.sub(r"^https?://", "", r).rstrip("/")
     host, _, port = r.partition(":")
@@ -177,6 +191,7 @@ def main():
     ap.add_argument("--audio", default="USB Audio", help="with --transmit: the sound device the radio is on (default \"USB Audio\")")
     ap.add_argument("--rigctld", default="127.0.0.1:4532", help="with --transmit: where rigctld listens (default 127.0.0.1:4532); \"none\" to key by VOX tone")
     ap.add_argument("--preflight", action="store_true", help="with --transmit: run tools/preflight first, which sets a Lab599 TX-500 to this frequency and starts rigctld")
+    ap.add_argument("--no-preflight", action="store_true", help="with --transmit: do not check the radio again even where an earlier preflight set it up")
     ap.add_argument("--tune", action="store_true", help="with --preflight: have the radio's built-in antenna tuner tune on this frequency first (a TX-500MP has one). It transmits a carrier for a few seconds")
     ap.add_argument("--yes", action="store_true", help="do not wait for Return before the countdown")
     a = ap.parse_args()
@@ -184,6 +199,9 @@ def main():
     recorder = find_kiwirecorder(a.kiwiclient)
     modem = None if a.survey else find_modem(a.modem)
     receivers = [host_port(r) for r in (a.receivers or listed_receivers())]
+    known = places()
+    place = lambda j: known.get(f"{j['host']}:{j['port']}", f"{j['host']}:{j['port']}")
+    W = max([28] + [len(known.get(f"{h}:{p}", f"{h}:{p}")) for h, p in receivers])
     if not receivers:
         sys.exit("No receivers: name some, or add them to docs/receivers.md.")
     if a.message:
@@ -212,16 +230,28 @@ def main():
     user = a.user or input("Your call sign (the receivers' owners see who connects): ").strip()
     if not user:
         sys.exit("A call sign or name is needed: receivers show their owners who is connected.")
+    # Where tools/preflight set this station up, it is run again before every
+    # transmission, in its short form: a radio left on another frequency or
+    # in another mode since then would send into the wrong place, or send
+    # nothing, and no receiver would say why.
+    short = False
+    if a.transmit and not a.preflight and not a.no_preflight and a.rigctld.startswith(("127.0.0.1:", "localhost:")):
+        try:
+            pid = int(open(os.path.join(REPO, "test_data", ".preflight-rigctld.pid")).read().split()[0])
+            os.kill(pid, 0)
+            a.preflight = short = True
+        except (OSError, ValueError, IndexError):
+            pass
     if a.preflight:
         if not a.transmit:
             sys.exit("--preflight goes with --transmit: it sets the radio up to send.")
         if a.rigctld == "none" or not a.rigctld.startswith(("127.0.0.1:", "localhost:")):
             sys.exit("--preflight starts its own rigctld on this computer, so --rigctld must be 127.0.0.1:PORT.")
         cmd = [sys.executable, os.path.join(REPO, "tools", "preflight"), f"{a.freq:g}", "--audio", a.audio,
-               "--rigctld-port", a.rigctld.rsplit(":", 1)[1], "--modem", modem] + (["--tune"] if a.tune else [])
+               "--rigctld-port", a.rigctld.rsplit(":", 1)[1], "--modem", modem] + (["--tune"] if a.tune else []) + (["--no-filter-check"] if short else [])
         if shutil.which("uv"):
             cmd = ["uv", "run", "--script"] + cmd[1:]
-        print(f"Preflight: setting the radio to {a.freq:g} kHz.")
+        print(f"Preflight: checking the radio is still set for {a.freq:g} kHz (--no-preflight skips this)." if short else f"Preflight: setting the radio to {a.freq:g} kHz.")
         if subprocess.run(cmd).returncode != 0:
             sys.exit("The preflight failed, so nothing was recorded or sent. Put right what it reports and run this again.")
         print()
@@ -258,7 +288,7 @@ def main():
             j["ok"] = j["proc"].poll() is None and os.path.exists(j["wav"]) and os.path.getsize(j["wav"]) > 44
             if not j["ok"] and j["proc"].poll() is None:
                 j["proc"].terminate()
-            print(f"  {'recording' if j['ok'] else 'not answering':14} {j['host']}:{j['port']}")
+            print(f"  {'recording' if j['ok'] else 'not answering':14} {place(j):{W}} {j['host']}:{j['port']}" if place(j) != f"{j['host']}:{j['port']}" else f"  {'recording' if j['ok'] else 'not answering':14} {j['host']}:{j['port']}")
         if not any(j["ok"] for j in jobs):
             sys.exit("No receiver is recording. Nothing to wait for.")
         left = seconds - SETTLE
@@ -295,19 +325,20 @@ def main():
     print()
     heard = []
     trims = [0, 0]
+    tones = []
     for j in jobs:
-        where = f"{j['host']}:{j['port']}"
+        where = place(j)
         if not j.get("ok") or not os.path.exists(j["wav"]):
-            print(f"{where:28} no recording (see {os.path.basename(j['wav'])[:-4]}.log)")
+            print(f"{where:{W}} no recording (see {os.path.basename(j['wav'])[:-4]}.log)")
             continue
         if a.survey:
             m = measure(j["wav"])
             if m is None:
-                print(f"{where:28} recording too short to measure")
+                print(f"{where:{W}} recording too short to measure")
                 continue
             err = "carrier not found" if m["error"] is None else f"tuning error {m['error']:+.2f} Hz"
             edge = "filter not measurable (no noise visible)" if m["edges"] is None else f"filter {m['edges'][0]} to {m['edges'][1]} Hz"
-            print(f"{where:28} {m['rate']} samples/s, level {m['level']:.0f} dB, {err}, {edge}")
+            print(f"{where:{W}} {m['rate']} samples/s, level {m['level']:.0f} dB, {err}, {edge}")
             continue
         if a.message:
             heard.append(j["wav"])
@@ -324,6 +355,10 @@ def main():
         if "tone" in reads:
             m = re.search(r"strength\s+(\S+) dB.*?frequency\s+(\S+) Hz.*?spread\s+([^\n:]+).*?near (\S+) dB", out, re.S)
             if m:
+                try:
+                    tones.append((where, float(m.group(2))))
+                except ValueError:
+                    pass
                 lines.append(f"tone heard at {m.group(1)} dB in 3 kHz, {m.group(2)} Hz off, spread {m.group(3).strip()}; data would be near {m.group(4)} dB")
             else:
                 lines.append("no tone heard")
@@ -342,9 +377,25 @@ def main():
                     lines.append(f"  decoded from one transmission: 0.6.0's trim {both.group(1)}, today's trim {both.group(2)}")
                     trims[0] += int(both.group(1))
                     trims[1] += int(both.group(2))
-        print(f"{where:28} {lines[0]}")
+        print(f"{where:{W}} {lines[0]}")
         for line in lines[1:]:
-            print(f"{'':28} {line}")
+            print(f"{'':{W}} {line}")
+    # One transmitter arrives at every receiver the same few hertz from where
+    # it was sent. A tone somewhere else is somebody else's.
+    if len(tones) >= 3:
+        def agreeing(c):
+            return [t for t in tones if abs(t[1] - c) <= 6]
+        centre = max((t[1] for t in tones), key=lambda c: (len(agreeing(c)), -abs(c)))
+        if len(agreeing(centre)) >= 2:
+            mid = sorted(t[1] for t in agreeing(centre))[len(agreeing(centre)) // 2]
+            strangers = [t for t in tones if abs(t[1] - mid) > 8]
+            if strangers:
+                print(f"\nNot yours, most likely: {len(agreeing(centre))} receivers agree on a tone {mid:+.1f} Hz from where it was sent, and these are elsewhere:")
+                for place_, off in strangers:
+                    print(f"  {place_}, {off:+.1f} Hz")
+                print("Another station was on the frequency there. Leave those readings out.")
+    elif len(tones) == 1 and abs(tones[0][1]) > 30:
+        print(f"\nOne receiver alone heard a tone, {tones[0][1]:+.1f} Hz from where it was sent. Unless that receiver is known to be off frequency, doubt it.")
     if a.compare and not a.survey and not a.message:
         print(f"\nAll receivers, packets decoded from one transmission: 0.6.0's trim {trims[0]}, today's trim {trims[1]}")
     if a.message and heard:
